@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AsyncVideoProcessing.Shared/AsyncVideoProcessing.Shared.csproj" />
+    <Project Path="src/MediaApi/MediaApi.csproj" />
+    <Project Path="src/MediaWorker/MediaWorker.csproj" />
+  </Folder>
+</Solution>
