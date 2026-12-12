@@ -1,0 +1,63 @@
+# Thiết kế kiến trúc ban đầu
+
+## Mục tiêu
+
+Xây dựng hệ thống nhận video, tạo yêu cầu xử lý bất đồng bộ, thực thi bằng Worker và cho phép người dùng theo dõi kết quả. Tài liệu này mô tả kiến trúc mục tiêu; các thành phần chưa triển khai được ghi rõ bên dưới.
+
+## Sơ đồ thành phần mục tiêu
+
+```mermaid
+flowchart LR
+    Client[Web Client] -->|HTTP| API[Media API]
+    API -->|đọc/ghi| DB[(PostgreSQL)]
+    API -->|ghi job và outbox trong cùng giao dịch| DB
+    Outbox[Outbox Publisher] -->|đọc message chưa gửi| DB
+    Outbox -->|publish| MQ[RabbitMQ]
+    MQ -->|consume| Worker[Media Worker]
+    Worker -->|cập nhật trạng thái/kết quả| DB
+    Worker -->|đọc/ghi video, thumbnail, output| Storage[(File Storage)]
+    API -->|trả trạng thái/kết quả| Client
+```
+
+Không xử lý video kéo dài trong HTTP request. API tiếp nhận yêu cầu và tạo job; Worker xử lý nền độc lập.
+
+## Trách nhiệm các thành phần
+
+| Thành phần | Trách nhiệm mục tiêu | Trạng thái tuần 1 |
+|---|---|---|
+| Media API | HTTP API cho upload, tạo job, tra cứu trạng thái/kết quả | Đã tạo project; hiện chỉ có `/health` và OpenAPI trong Development |
+| Media Worker | Nhận job và gọi FFmpeg/FFprobe để xử lý nền | Đã tạo project; Worker hiện là khung nền, chưa xử lý job |
+| Shared | Chia sẻ entity và cấu hình database | Đã có entity, `MediaDbContext` và cấu hình EF Core |
+| PostgreSQL | Lưu video metadata, job, kết quả và outbox | Có migration; chưa xác nhận trên PostgreSQL đang chạy |
+| RabbitMQ | Chuyển thông điệp job giữa API/outbox và Worker | Chưa tích hợp |
+| Outbox Publisher | Gửi message có thể thử lại sau khi DB commit | Chưa triển khai |
+| File Storage | Lưu video gốc và sản phẩm xử lý | Có thư mục giữ chỗ `storage/`; chưa có logic lưu file |
+| Web Client | Upload và hiển thị trạng thái/kết quả | Thư mục giữ chỗ, chưa có giao diện |
+
+## Mô hình dữ liệu hiện có
+
+- `videos`: thông tin file gốc, đường dẫn, MIME type, dung lượng và metadata media tùy chọn.
+- `jobs`: loại tác vụ, trạng thái, tiến độ, lần thử, mốc thời gian và lease tùy chọn; mỗi job thuộc một video.
+- `job_results`: kết quả JSON và/hoặc đường dẫn file; mỗi kết quả thuộc một job.
+- `outbox_messages`: event/payload, trạng thái gửi và số lần thử.
+
+Entity, Fluent API và migration nằm trong `src/AsyncVideoProcessing.Shared/` và `src/MediaApi/Migrations/`. Bảng outbox hiện chỉ là schema; chưa có cơ chế publish hoặc xác nhận message.
+
+## Luồng xử lý mục tiêu
+
+1. Client tải video lên Media API.
+2. API xác thực dữ liệu, lưu file gốc và metadata.
+3. API ghi job cùng outbox message trong một giao dịch PostgreSQL.
+4. Outbox Publisher gửi message đến RabbitMQ và cập nhật trạng thái sau xác nhận publish.
+5. Worker nhận message, tải job/video, cập nhật tiến độ và tạo kết quả bằng FFmpeg/FFprobe.
+6. Worker lưu kết quả và trạng thái vào PostgreSQL, lưu file kết quả vào File Storage, sau đó ACK message.
+7. Client truy vấn API để theo dõi job và xem kết quả.
+
+Các bước trên là thiết kế; chỉ schema database và khung project hiện có trong code tuần 1.
+
+## Cấu hình và vận hành
+
+- Connection string được lấy từ cấu hình .NET `ConnectionStrings:PostgreSql`; cung cấp qua biến môi trường `ConnectionStrings__PostgreSql` hoặc secret store.
+- Không commit mật khẩu thật vào `appsettings.json`.
+- Endpoint `/health` hiện chỉ xác nhận tiến trình API đang phản hồi, không phải kiểm tra readiness của PostgreSQL hay RabbitMQ.
+- Docker CLI/Compose đã được kiểm tra; Dockerfile, Compose và kiểm thử container chưa thuộc phần đã triển khai.

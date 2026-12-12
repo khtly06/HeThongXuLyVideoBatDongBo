@@ -1,8 +1,13 @@
 **/bin/
 **/obj/
+**/TestResults/
 .vs/
 .idea/
 *.user
 *.suo
+.env
+.env.*
+!.env.example
+*.log
 storage/*
 !storage/.gitkeep
