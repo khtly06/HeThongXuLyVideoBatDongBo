@@ -8,7 +8,14 @@ public sealed class VideoConfiguration : IEntityTypeConfiguration<Video>
 {
     public void Configure(EntityTypeBuilder<Video> builder)
     {
-        builder.ToTable("videos");
+        builder.ToTable("videos", table =>
+        {
+            table.HasCheckConstraint("ck_videos_file_size", "file_size >= 0");
+            table.HasCheckConstraint("ck_videos_duration", "duration IS NULL OR duration >= 0");
+            table.HasCheckConstraint(
+                "ck_videos_dimensions",
+                "(width IS NULL OR width > 0) AND (height IS NULL OR height > 0)");
+        });
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).HasColumnName("id");
         builder.Property(x => x.OriginalFileName).HasColumnName("original_file_name").HasMaxLength(255).IsRequired();

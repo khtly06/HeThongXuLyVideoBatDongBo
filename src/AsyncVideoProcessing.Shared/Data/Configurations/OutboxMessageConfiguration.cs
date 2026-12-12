@@ -8,7 +8,16 @@ public sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<Outbox
 {
     public void Configure(EntityTypeBuilder<OutboxMessage> builder)
     {
-        builder.ToTable("outbox_messages");
+        builder.ToTable("outbox_messages", table =>
+        {
+            table.HasCheckConstraint("ck_outbox_retry_count", "retry_count >= 0");
+            table.HasCheckConstraint(
+                "ck_outbox_status",
+                "status IN ('Pending', 'Published', 'Failed')");
+            table.HasCheckConstraint(
+                "ck_outbox_published_at",
+                "status <> 'Published' OR published_at IS NOT NULL");
+        });
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).HasColumnName("id");
         builder.Property(x => x.EventType).HasColumnName("event_type").HasMaxLength(100).IsRequired();

@@ -4,4 +4,7 @@
     <Project Path="src/MediaApi/MediaApi.csproj" />
     <Project Path="src/MediaWorker/MediaWorker.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MediaDatabase.IntegrationTests/MediaDatabase.IntegrationTests.csproj" />
+  </Folder>
 </Solution>

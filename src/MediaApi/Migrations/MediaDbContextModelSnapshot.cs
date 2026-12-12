@@ -101,7 +101,14 @@ namespace MediaApi.Migrations
                     b.HasIndex("Status", "CreatedAt")
                         .HasDatabaseName("ix_outbox_status_created_at");
 
-                    b.ToTable("outbox_messages", (string)null);
+                    b.ToTable("outbox_messages", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_outbox_published_at", "status <> 'Published' OR published_at IS NOT NULL");
+
+                            t.HasCheckConstraint("ck_outbox_retry_count", "retry_count >= 0");
+
+                            t.HasCheckConstraint("ck_outbox_status", "status IN ('Pending', 'Published', 'Failed')");
+                        });
                 });
 
             modelBuilder.Entity("AsyncVideoProcessing.Shared.Entities.ProcessingJob", b =>
@@ -178,7 +185,13 @@ namespace MediaApi.Migrations
                         {
                             t.HasCheckConstraint("ck_jobs_attempt_count", "attempt_count >= 0");
 
+                            t.HasCheckConstraint("ck_jobs_max_attempts", "max_attempts > 0");
+
                             t.HasCheckConstraint("ck_jobs_progress", "progress >= 0 AND progress <= 100");
+
+                            t.HasCheckConstraint("ck_jobs_status", "status IN ('Pending', 'Processing', 'Completed', 'Failed', 'Retry', 'Cancelled')");
+
+                            t.HasCheckConstraint("ck_jobs_task_type", "task_type IN ('Thumbnail', 'Metadata', 'Transcode')");
                         });
                 });
 
@@ -244,7 +257,14 @@ namespace MediaApi.Migrations
                     b.HasIndex("CreatedAt")
                         .HasDatabaseName("ix_videos_created_at");
 
-                    b.ToTable("videos", (string)null);
+                    b.ToTable("videos", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_videos_dimensions", "(width IS NULL OR width > 0) AND (height IS NULL OR height > 0)");
+
+                            t.HasCheckConstraint("ck_videos_duration", "duration IS NULL OR duration >= 0");
+
+                            t.HasCheckConstraint("ck_videos_file_size", "file_size >= 0");
+                        });
                 });
 
             modelBuilder.Entity("AsyncVideoProcessing.Shared.Entities.JobResult", b =>

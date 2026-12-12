@@ -8,7 +8,18 @@ public sealed class ProcessingJobConfiguration : IEntityTypeConfiguration<Proces
 {
     public void Configure(EntityTypeBuilder<ProcessingJob> builder)
     {
-        builder.ToTable("jobs");
+        builder.ToTable("jobs", table =>
+        {
+            table.HasCheckConstraint("ck_jobs_progress", "progress >= 0 AND progress <= 100");
+            table.HasCheckConstraint("ck_jobs_attempt_count", "attempt_count >= 0");
+            table.HasCheckConstraint("ck_jobs_max_attempts", "max_attempts > 0");
+            table.HasCheckConstraint(
+                "ck_jobs_task_type",
+                "task_type IN ('Thumbnail', 'Metadata', 'Transcode')");
+            table.HasCheckConstraint(
+                "ck_jobs_status",
+                "status IN ('Pending', 'Processing', 'Completed', 'Failed', 'Retry', 'Cancelled')");
+        });
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).HasColumnName("id");
         builder.Property(x => x.VideoId).HasColumnName("video_id");
@@ -26,8 +37,6 @@ public sealed class ProcessingJobConfiguration : IEntityTypeConfiguration<Proces
         builder.HasIndex(x => x.VideoId).HasDatabaseName("ix_jobs_video_id");
         builder.HasIndex(x => x.Status).HasDatabaseName("ix_jobs_status");
         builder.HasIndex(x => x.TaskType).HasDatabaseName("ix_jobs_task_type");
-        builder.ToTable(t => t.HasCheckConstraint("ck_jobs_progress", "progress >= 0 AND progress <= 100"));
-        builder.ToTable(t => t.HasCheckConstraint("ck_jobs_attempt_count", "attempt_count >= 0"));
         builder.HasOne(x => x.Video)
             .WithMany(x => x.Jobs)
             .HasForeignKey(x => x.VideoId)

@@ -28,7 +28,7 @@ Không xử lý video kéo dài trong HTTP request. API tiếp nhận yêu cầu
 | Media API | HTTP API cho upload, tạo job, tra cứu trạng thái/kết quả | Đã tạo project; hiện chỉ có `/health` và OpenAPI trong Development |
 | Media Worker | Nhận job và gọi FFmpeg/FFprobe để xử lý nền | Đã tạo project; Worker hiện là khung nền, chưa xử lý job |
 | Shared | Chia sẻ entity và cấu hình database | Đã có entity, `MediaDbContext` và cấu hình EF Core |
-| PostgreSQL | Lưu video metadata, job, kết quả và outbox | Có migration; chưa xác nhận trên PostgreSQL đang chạy |
+| PostgreSQL | Lưu video metadata, job, kết quả và outbox | Đã chạy PostgreSQL 16 cục bộ và áp dụng hai migration |
 | RabbitMQ | Chuyển thông điệp job giữa API/outbox và Worker | Chưa tích hợp |
 | Outbox Publisher | Gửi message có thể thử lại sau khi DB commit | Chưa triển khai |
 | File Storage | Lưu video gốc và sản phẩm xử lý | Có thư mục giữ chỗ `storage/`; chưa có logic lưu file |
@@ -41,7 +41,7 @@ Không xử lý video kéo dài trong HTTP request. API tiếp nhận yêu cầu
 - `job_results`: kết quả JSON và/hoặc đường dẫn file; mỗi kết quả thuộc một job.
 - `outbox_messages`: event/payload, trạng thái gửi và số lần thử.
 
-Entity, Fluent API và migration nằm trong `src/AsyncVideoProcessing.Shared/` và `src/MediaApi/Migrations/`. Bảng outbox hiện chỉ là schema; chưa có cơ chế publish hoặc xác nhận message.
+Entity, Fluent API và migration nằm trong `src/AsyncVideoProcessing.Shared/` và `src/MediaApi/Migrations/`. Bảng outbox hiện chỉ là schema; chưa có cơ chế publish hoặc xác nhận message. Integration test xác nhận lưu/truy vấn quan hệ Video–Job trên PostgreSQL.
 
 ## Luồng xử lý mục tiêu
 
@@ -60,4 +60,4 @@ Các bước trên là thiết kế; chỉ schema database và khung project hi�
 - Connection string được lấy từ cấu hình .NET `ConnectionStrings:PostgreSql`; cung cấp qua biến môi trường `ConnectionStrings__PostgreSql` hoặc secret store.
 - Không commit mật khẩu thật vào `appsettings.json`.
 - Endpoint `/health` hiện chỉ xác nhận tiến trình API đang phản hồi, không phải kiểm tra readiness của PostgreSQL hay RabbitMQ.
-- Docker CLI/Compose đã được kiểm tra; Dockerfile, Compose và kiểm thử container chưa thuộc phần đã triển khai.
+- Compose hiện chỉ chạy PostgreSQL; Dockerfile cho API/Worker và kiểm thử container chưa được triển khai.
