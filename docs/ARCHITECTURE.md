@@ -25,7 +25,7 @@ Không xử lý video kéo dài trong HTTP request. API tiếp nhận yêu cầu
 
 | Thành phần | Trách nhiệm mục tiêu | Trạng thái tuần 1 |
 |---|---|---|
-| Media API | HTTP API cho upload, tạo job, tra cứu trạng thái/kết quả | Đã tạo project; hiện chỉ có `/health` và OpenAPI trong Development |
+| Media API | HTTP API cho upload, tạo job, tra cứu trạng thái/kết quả | Đã có các endpoint Video/Job, ghi PostgreSQL và outbox |
 | Media Worker | Nhận job và gọi FFmpeg/FFprobe để xử lý nền | Đã tạo project; Worker hiện là khung nền, chưa xử lý job |
 | Shared | Chia sẻ entity và cấu hình database | Đã có entity, `MediaDbContext` và cấu hình EF Core |
 | PostgreSQL | Lưu video metadata, job, kết quả và outbox | Đã chạy PostgreSQL 16 cục bộ và áp dụng hai migration |
@@ -41,7 +41,7 @@ Không xử lý video kéo dài trong HTTP request. API tiếp nhận yêu cầu
 - `job_results`: kết quả JSON và/hoặc đường dẫn file; mỗi kết quả thuộc một job.
 - `outbox_messages`: event/payload, trạng thái gửi và số lần thử.
 
-Entity, Fluent API và migration nằm trong `src/AsyncVideoProcessing.Shared/` và `src/MediaApi/Migrations/`. Bảng outbox hiện chỉ là schema; chưa có cơ chế publish hoặc xác nhận message. Integration test xác nhận lưu/truy vấn quan hệ Video–Job trên PostgreSQL.
+Entity, Fluent API và migration nằm trong `src/AsyncVideoProcessing.Shared/` và `src/MediaApi/Migrations/`. API ghi outbox trong cùng transaction với job; chưa có cơ chế publish hoặc xác nhận message. Integration test xác nhận lưu/truy vấn quan hệ Video–Job trên PostgreSQL.
 
 ## Luồng xử lý mục tiêu
 

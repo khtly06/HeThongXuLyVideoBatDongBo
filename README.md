@@ -1,6 +1,6 @@
 # Hệ thống xử lý video bất đồng bộ
 
-Đồ án Đề tài 14 thuộc môn Phát triển ứng dụng phân tán. Tuần 1 tập trung khảo sát và chuẩn hóa nền tảng dự án; các chức năng xử lý video sẽ được triển khai ở các tuần tiếp theo.
+Đồ án Đề tài 14 thuộc môn Phát triển ứng dụng phân tán: xây dựng API nhận video, tạo yêu cầu xử lý bất đồng bộ và lưu dữ liệu vào PostgreSQL.
 
 ## Công nghệ và cấu trúc
 
@@ -21,13 +21,16 @@ docs/                           Tài liệu yêu cầu và kiến trúc
 storage/                        Dữ liệu cục bộ (không đưa nội dung vào Git)
 ```
 
-## Trạng thái sau tuần 2
+## Trạng thái sau tuần 3
 
 - Đã khảo sát cấu trúc, solution, project, cấu hình, entity, DbContext, migration và Git.
 - Đã chuẩn hóa README, `.gitignore`, cấu hình connection string và loại bỏ endpoint thời tiết mẫu.
 - Đã tạo checklist yêu cầu và tài liệu kiến trúc ban đầu trong `docs/`.
 - Đã khắc phục cảnh báo bảo mật của `Microsoft.OpenApi` bằng cách nâng phiên bản lên 2.7.5.
 - Đã áp dụng hai migration và kiểm thử lưu/truy vấn Video–Job trên PostgreSQL 16 cục bộ.
+- Media API hỗ trợ upload, truy vấn Video/Job, lọc/phân trang và tạo Job với Outbox trong cùng transaction.
+- Upload mặc định giới hạn 500.000.000 byte; định dạng được nhận diện bằng chữ ký cơ bản, chưa dùng FFprobe.
+- Integration test API/Database: 15 test pass trên PostgreSQL.
 - Tài khoản database chỉ nằm trong `.env` cục bộ (được Git ignore), không commit vào source.
 - `/health` chỉ xác nhận API đang phản hồi, không kiểm tra kết nối database.
 - Worker hiện chỉ là khung dịch vụ nền, chưa nhận hay xử lý công việc video.
@@ -76,3 +79,4 @@ Migration nằm trong `src/MediaApi/Migrations/` và đã được áp dụng l�
 - [Checklist yêu cầu](docs/REQUIREMENTS_CHECKLIST.md)
 - [Kiến trúc ban đầu](docs/ARCHITECTURE.md)
 - [Thiết kế database](docs/DATABASE_DESIGN.md)
+- [Tài liệu Media API](docs/API_DOCUMENTATION.md)
