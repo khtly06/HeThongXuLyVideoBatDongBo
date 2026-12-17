@@ -1,6 +1,6 @@
 # Checklist khảo sát và yêu cầu
 
-Checklist phản ánh trạng thái đã kiểm tra đến tuần 3. “Chưa thực hiện” không có nghĩa chức năng đã được kiểm thử.
+Checklist phản ánh trạng thái đã kiểm tra đến tuần 4. “Chưa thực hiện” không có nghĩa chức năng đã được kiểm thử.
 
 ## Tuần 3 — Media API
 
@@ -22,12 +22,12 @@ Checklist phản ánh trạng thái đã kiểm tra đến tuần 3. “Chưa th
 |---|---|---|
 | Kiểm tra .NET SDK | Đã kiểm tra | SDK 10.0.102 và 9.0.304 được cài đặt. |
 | Kiểm tra Docker CLI/Compose | Đã kiểm tra | Docker 26.1.4, Compose v2.27.1. |
-| Kiểm tra Docker daemon | Đã kiểm tra | `docker info` phản hồi phiên bản server 26.1.4; PostgreSQL Compose đang healthy. |
+| Kiểm tra Docker daemon | Đã kiểm tra | `docker info` phản hồi phiên bản server 26.1.4; PostgreSQL và RabbitMQ Compose healthy. |
 | Kiểm tra Git | Đã kiểm tra | Git 2.55.0.windows.5. |
 | Solution và các project | Đã kiểm tra | Solution có Shared, MediaApi và MediaWorker. |
 | Git remote/lịch sử | Đã kiểm tra | Remote `origin` trỏ tới repository được yêu cầu; giữ nguyên lịch sử commit. |
-| Build solution | Đã kiểm tra | `dotnet build .\AsyncVideoProcessing.slnx` thành công sau thay đổi cuối, 0 cảnh báo/0 lỗi. |
-| Kiểm tra package bảo mật | Đã rà soát và xử lý | `Microsoft.OpenApi` 2.0.0 bị GHSA-v5pm-xwqc-g5wc; đã nâng lên 2.7.5. Lệnh kiểm tra không còn package bị cảnh báo. |
+| Build solution | Đã kiểm tra | `dotnet build .\AsyncVideoProcessing.slnx -m:1 --no-restore` thành công, 0 cảnh báo/0 lỗi. |
+| Kiểm tra package bảo mật | Đã rà soát | Audit sau tích hợp không phát hiện package dễ tổn thương; `Microsoft.OpenApi` được giữ ở bản 2.7.5 đã khắc phục GHSA-v5pm-xwqc-g5wc. |
 | Kiểm tra endpoint API | Đã kiểm tra | Chạy API cục bộ; `GET /health` trả HTTP 200 và `{"status":"ok"}`. |
 
 ## Database và cấu hình
@@ -43,7 +43,20 @@ Checklist phản ánh trạng thái đã kiểm tra đến tuần 3. “Chưa th
 | Tạo và truy vấn Video/Job qua EF Core | Đã kiểm tra thực tế | Integration test thêm Video và Job, tải lại Job theo Video, xác minh khóa ngoại và dữ liệu. Dữ liệu kiểm thử được dọn sau test. |
 | Ràng buộc dữ liệu PostgreSQL | Đã kiểm tra thực tế | Có check constraints cho file size/duration/dimensions, progress/attempts/enums và trạng thái outbox; test xác nhận đủ constraint và từ chối file size âm. |
 | PostgreSQL migration history | Đã kiểm tra thực tế | Bảng `__EFMigrationsHistory` có hai migration đã áp dụng. |
-| RabbitMQ/Transactional Outbox publisher | Chưa thực hiện | Có bảng outbox, nhưng chưa có publisher hay gửi message. |
+| RabbitMQ/Transactional Outbox publisher | Đã kiểm thử thực tế | Durable exchange/queue, persistent message, publisher confirms, khóa batch PostgreSQL và retry; phục hồi broker thật xác nhận bên dưới. |
+
+## Tuần 4 — RabbitMQ và Transactional Outbox
+
+| Hạng mục | Trạng thái | Ghi chú |
+|---|---|---|
+| RabbitMQ Compose | Đã kiểm tra thực tế | RabbitMQ khởi động healthy; dùng volume bền vững và credentials từ `.env` local. |
+| Durable topology | Đã kiểm tra thực tế | RabbitMQ CLI xác nhận exchange direct durable `video.processing`, queue durable `video.processing`; routing key `video.processing.requested`. |
+| Job + Outbox atomic | Đã kiểm thử thực tế | HTTP `POST /videos/{id}/jobs` trả 202; message DTO có đủ MessageId, JobId, VideoId, TaskType, CreatedAt, CorrelationId. |
+| Publisher confirm và persistent delivery | Đã kiểm thử thực tế | Integration test đọc message thật từ queue, kiểm tra persistent delivery, metadata và Outbox Published sau confirm. |
+| Retry khi broker unavailable | Đã kiểm tra thực tế | Khi RabbitMQ dừng, Outbox vẫn Pending và RetryCount tăng (đã quan sát 2 lần thử). |
+| Phục hồi sau khi broker chạy lại | Đã kiểm tra thực tế | Cùng Outbox chuyển Published sau restart (RetryCount tiếp tục tăng trong outage); RabbitMQ queue ghi nhận message ready. Dữ liệu kiểm thử đã dọn. |
+| Integration test tổng | Đã kiểm thử thực tế | `dotnet test .\AsyncVideoProcessing.slnx`: 16 passed, 0 failed trên PostgreSQL và RabbitMQ thật. |
+| Ngữ nghĩa delivery | Đã tài liệu hóa | At-least-once; MessageId ổn định để Worker consumer idempotent/deduplicate. Không tuyên bố exactly-once. |
 
 ## Chức năng theo đề tài
 
@@ -52,16 +65,15 @@ Checklist phản ánh trạng thái đã kiểm tra đến tuần 3. “Chưa th
 | Upload và truy vấn video qua API | Đã kiểm thử |
 | Tạo Job và truy vấn trạng thái | Đã kiểm thử; Worker chưa xử lý nên Job vẫn Pending |
 | Worker xử lý thumbnail/metadata/transcode | Chưa thực hiện |
-| RabbitMQ | Chưa tích hợp |
+| RabbitMQ | API Publisher/retry đã kiểm thử; Worker consumer chưa thực hiện |
 | Web Client | Chưa thực hiện |
-| Docker Compose | Đã có một service PostgreSQL; API/Worker chưa container hóa |
-| Kiểm thử database tích hợp | Đã có 1 test, chạy thành công trên PostgreSQL thật |
-| API integration test | Đã có, 15 test pass |
+| Docker Compose | Có PostgreSQL và RabbitMQ; API/Worker chưa container hóa |
+| Kiểm thử database/API/RabbitMQ | Đã có 16 test pass trên PostgreSQL và RabbitMQ thật |
 | Worker test | Chưa thực hiện |
 | Tài liệu API, kiến trúc, checklist và database | Đã cập nhật |
 
 ## Việc cần làm tiếp
 
-1. Tích hợp RabbitMQ publisher/Worker để xử lý các Outbox message đang chờ.
+1. Triển khai Worker consumer idempotent, ACK/retry và xử lý video thật.
 2. Dùng FFprobe để xác thực và trích xuất metadata media thực tế.
-3. Bổ sung kiểm thử cho Worker, retry, upload lỗi và môi trường triển khai.
+3. Bổ sung kiểm thử Worker, upload lỗi và môi trường triển khai.

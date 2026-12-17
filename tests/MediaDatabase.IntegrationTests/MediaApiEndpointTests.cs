@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using AsyncVideoProcessing.Shared.Data;
 using AsyncVideoProcessing.Shared.Entities;
+using AsyncVideoProcessing.Shared.Messaging;
 using MediaApi.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -124,12 +125,17 @@ public sealed class MediaApiEndpointTests(ApiApplicationFactory factory) : IClas
 
             await using var scope = factory.Services.CreateAsyncScope();
             var dbContext = scope.ServiceProvider.GetRequiredService<MediaDbContext>();
-            var outboxMessages = await dbContext.OutboxMessages.ToListAsync();
-            var outboxMessage = Assert.Single(
-                outboxMessages,
-                message => message.Payload.Contains(job.Id.ToString()));
+            var outboxMessage = (await dbContext.OutboxMessages.ToListAsync())
+                .Single(message => message.Payload.Contains(job.Id.ToString()));
             Assert.Equal("VideoProcessingRequested", outboxMessage.EventType);
             Assert.Equal(OutboxStatus.Pending, outboxMessage.Status);
+            var queuedMessage = JsonSerializer.Deserialize<VideoProcessingRequestedMessage>(outboxMessage.Payload);
+            Assert.NotNull(queuedMessage);
+            Assert.Equal(outboxMessage.Id, queuedMessage.MessageId);
+            Assert.Equal(job.Id, queuedMessage.JobId);
+            Assert.Equal(videoId, queuedMessage.VideoId);
+            Assert.Equal("Thumbnail", queuedMessage.TaskType);
+            Assert.NotEmpty(queuedMessage.CorrelationId);
         }
         finally
         {

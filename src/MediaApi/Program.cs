@@ -1,6 +1,7 @@
 using AsyncVideoProcessing.Shared.Data;
 using MediaApi.Configuration;
 using MediaApi.Endpoints;
+using MediaApi.Messaging;
 using MediaApi.Storage;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
@@ -29,6 +30,9 @@ builder.Services.AddDbContext<MediaDbContext>(options =>
         npgsql => npgsql.MigrationsAssembly("MediaApi")));
 builder.Services.Configure<VideoStorageOptions>(builder.Configuration.GetSection("VideoStorage"));
 builder.Services.AddSingleton<IVideoStorage, LocalVideoStorage>();
+builder.Services.Configure<RabbitMqOptions>(builder.Configuration.GetSection(RabbitMqOptions.SectionName));
+builder.Services.AddSingleton<IRabbitMqPublisher, RabbitMqPublisher>();
+builder.Services.AddHostedService<OutboxPublisherBackgroundService>();
 
 var app = builder.Build();
 

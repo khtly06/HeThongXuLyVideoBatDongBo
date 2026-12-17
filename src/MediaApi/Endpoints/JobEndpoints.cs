@@ -1,6 +1,8 @@
 using System.Text.Json;
+using System.Diagnostics;
 using AsyncVideoProcessing.Shared.Data;
 using AsyncVideoProcessing.Shared.Entities;
+using AsyncVideoProcessing.Shared.Messaging;
 using MediaApi.Contracts;
 using Microsoft.EntityFrameworkCore;
 
@@ -27,6 +29,7 @@ public static class JobEndpoints
     private static async Task<IResult> CreateAsync(
         Guid id,
         CreateJobRequest request,
+        HttpContext httpContext,
         MediaDbContext dbContext,
         ILogger<Program> logger,
         CancellationToken cancellationToken)
@@ -72,14 +75,19 @@ public static class JobEndpoints
             CreatedAt = now,
             UpdatedAt = now
         };
+        var outboxMessageId = Guid.NewGuid();
+        var correlationId = Activity.Current?.TraceId.ToString() ?? httpContext.TraceIdentifier;
         var outboxMessage = new OutboxMessage
         {
-            Id = Guid.NewGuid(),
+            Id = outboxMessageId,
             EventType = "VideoProcessingRequested",
-            Payload = JsonSerializer.Serialize(new JobRequestedMessage(
+            Payload = JsonSerializer.Serialize(new VideoProcessingRequestedMessage(
+                outboxMessageId,
                 job.Id,
                 job.VideoId,
-                job.TaskType.ToString())),
+                job.TaskType.ToString(),
+                now,
+                correlationId)),
             CreatedAt = now,
             Status = OutboxStatus.Pending,
             RetryCount = 0
@@ -121,6 +129,4 @@ public static class JobEndpoints
 
     private static bool TryParseTaskType(string value, out ProcessingTaskType taskType) =>
         Enum.TryParse(value, ignoreCase: true, out taskType) && Enum.IsDefined(taskType);
-
-    private sealed record JobRequestedMessage(Guid JobId, Guid VideoId, string TaskType);
 }

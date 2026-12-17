@@ -23,14 +23,14 @@ Không xử lý video kéo dài trong HTTP request. API tiếp nhận yêu cầu
 
 ## Trách nhiệm các thành phần
 
-| Thành phần | Trách nhiệm mục tiêu | Trạng thái tuần 1 |
+| Thành phần | Trách nhiệm mục tiêu | Trạng thái hiện tại (đã kiểm tra đến tuần 4) |
 |---|---|---|
 | Media API | HTTP API cho upload, tạo job, tra cứu trạng thái/kết quả | Đã có các endpoint Video/Job, ghi PostgreSQL và outbox |
-| Media Worker | Nhận job và gọi FFmpeg/FFprobe để xử lý nền | Đã tạo project; Worker hiện là khung nền, chưa xử lý job |
+| Media Worker | Nhận job và gọi FFmpeg/FFprobe để xử lý nền | Đã tạo project; chưa nhận hoặc xử lý message |
 | Shared | Chia sẻ entity và cấu hình database | Đã có entity, `MediaDbContext` và cấu hình EF Core |
 | PostgreSQL | Lưu video metadata, job, kết quả và outbox | Đã chạy PostgreSQL 16 cục bộ và áp dụng hai migration |
-| RabbitMQ | Chuyển thông điệp job giữa API/outbox và Worker | Chưa tích hợp |
-| Outbox Publisher | Gửi message có thể thử lại sau khi DB commit | Chưa triển khai |
+| RabbitMQ | Chuyển thông điệp job giữa API/outbox và Worker | API khai báo durable exchange/queue và publish message persistent |
+| Outbox Publisher | Gửi message có thể thử lại sau khi DB commit | BackgroundService dùng row lock, publisher confirms và retry |
 | File Storage | Lưu video gốc và sản phẩm xử lý | Có thư mục giữ chỗ `storage/`; chưa có logic lưu file |
 | Web Client | Upload và hiển thị trạng thái/kết quả | Thư mục giữ chỗ, chưa có giao diện |
 
@@ -41,7 +41,7 @@ Không xử lý video kéo dài trong HTTP request. API tiếp nhận yêu cầu
 - `job_results`: kết quả JSON và/hoặc đường dẫn file; mỗi kết quả thuộc một job.
 - `outbox_messages`: event/payload, trạng thái gửi và số lần thử.
 
-Entity, Fluent API và migration nằm trong `src/AsyncVideoProcessing.Shared/` và `src/MediaApi/Migrations/`. API ghi outbox trong cùng transaction với job; chưa có cơ chế publish hoặc xác nhận message. Integration test xác nhận lưu/truy vấn quan hệ Video–Job trên PostgreSQL.
+Entity, Fluent API và migration nằm trong `src/AsyncVideoProcessing.Shared/` và `src/MediaApi/Migrations/`. API ghi outbox cùng transaction với job. Outbox Publisher khóa từng batch bằng `FOR UPDATE SKIP LOCKED`, chỉ cập nhật Published sau Publisher Confirm. Delivery là at-least-once; consumer cần deduplicate theo MessageId vì không thể gộp transaction PostgreSQL và RabbitMQ.
 
 ## Luồng xử lý mục tiêu
 
@@ -49,7 +49,7 @@ Entity, Fluent API và migration nằm trong `src/AsyncVideoProcessing.Shared/` 
 2. API xác thực dữ liệu, lưu file gốc và metadata.
 3. API ghi job cùng outbox message trong một giao dịch PostgreSQL.
 4. Outbox Publisher gửi message đến RabbitMQ và cập nhật trạng thái sau xác nhận publish.
-5. Worker nhận message, tải job/video, cập nhật tiến độ và tạo kết quả bằng FFmpeg/FFprobe.
+5. Worker (chưa triển khai tiêu thụ) sẽ nhận message, tải job/video, cập nhật tiến độ và tạo kết quả bằng FFmpeg/FFprobe.
 6. Worker lưu kết quả và trạng thái vào PostgreSQL, lưu file kết quả vào File Storage, sau đó ACK message.
 7. Client truy vấn API để theo dõi job và xem kết quả.
 
@@ -58,6 +58,7 @@ Các bước trên là thiết kế; chỉ schema database và khung project hi�
 ## Cấu hình và vận hành
 
 - Connection string được lấy từ cấu hình .NET `ConnectionStrings:PostgreSql`; cung cấp qua biến môi trường `ConnectionStrings__PostgreSql` hoặc secret store.
+- RabbitMQ credentials và endpoint được lấy từ `RabbitMq__HostName`, `RabbitMq__Port`, `RabbitMq__UserName`, `RabbitMq__Password` và `RabbitMq__VirtualHost`.
 - Không commit mật khẩu thật vào `appsettings.json`.
 - Endpoint `/health` hiện chỉ xác nhận tiến trình API đang phản hồi, không phải kiểm tra readiness của PostgreSQL hay RabbitMQ.
-- Compose hiện chỉ chạy PostgreSQL; Dockerfile cho API/Worker và kiểm thử container chưa được triển khai.
+- Compose chạy PostgreSQL và RabbitMQ; Dockerfile cho API/Worker và triển khai consumer chưa được thực hiện.

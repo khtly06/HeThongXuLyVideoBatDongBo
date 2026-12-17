@@ -7,12 +7,22 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace MediaDatabase.IntegrationTests;
 
-public sealed class ApiApplicationFactory : WebApplicationFactory<Program>
+public class ApiApplicationFactory : WebApplicationFactory<Program>
 {
     private readonly string _connectionString;
+    private readonly bool _enableOutboxPublisher;
+    private readonly IReadOnlyDictionary<string, string?>? _configurationOverrides;
 
-    public ApiApplicationFactory()
+    public ApiApplicationFactory() : this(enableOutboxPublisher: false)
     {
+    }
+
+    protected ApiApplicationFactory(
+        bool enableOutboxPublisher,
+        IReadOnlyDictionary<string, string?>? configurationOverrides = null)
+    {
+        _enableOutboxPublisher = enableOutboxPublisher;
+        _configurationOverrides = configurationOverrides;
         _connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__PostgreSql")
             ?? throw new InvalidOperationException(
                 "Set ConnectionStrings__PostgreSql to a PostgreSQL test database before running API integration tests.");
@@ -34,12 +44,22 @@ public sealed class ApiApplicationFactory : WebApplicationFactory<Program>
         builder.UseContentRoot(contentRoot);
         builder.ConfigureAppConfiguration((_, configuration) =>
         {
-            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            var settings = new Dictionary<string, string?>
             {
                 ["ConnectionStrings:PostgreSql"] = _connectionString,
                 ["VideoStorage:RootPath"] = StorageRoot,
-                ["VideoStorage:MaxUploadSizeBytes"] = "1024"
-            });
+                ["VideoStorage:MaxUploadSizeBytes"] = "1024",
+                ["RabbitMq:OutboxPublisherEnabled"] = _enableOutboxPublisher.ToString()
+            };
+            if (_configurationOverrides is not null)
+            {
+                foreach (var setting in _configurationOverrides)
+                {
+                    settings[setting.Key] = setting.Value;
+                }
+            }
+
+            configuration.AddInMemoryCollection(settings);
         });
     }
 

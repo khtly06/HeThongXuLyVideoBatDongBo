@@ -2,11 +2,16 @@
 
 ## Chạy API
 
-Yêu cầu PostgreSQL đang chạy bằng `docker compose up -d postgres`, migration đã được áp dụng và biến môi trường `ConnectionStrings__PostgreSql` được cấu hình. Ví dụ PowerShell từ thư mục gốc:
+Yêu cầu PostgreSQL và RabbitMQ chạy bằng `docker compose up -d postgres rabbitmq`, migration đã được áp dụng, và các biến môi trường `ConnectionStrings__PostgreSql`, `RabbitMq__HostName`, `RabbitMq__Port`, `RabbitMq__UserName`, `RabbitMq__Password` được cấu hình. Ví dụ PowerShell từ thư mục gốc:
 
 ```powershell
 $settings = ConvertFrom-StringData ((Get-Content .\.env) -join "`n")
 $env:ConnectionStrings__PostgreSql = "Host=localhost;Port=$($settings.POSTGRES_PORT);Database=$($settings.POSTGRES_DB);Username=$($settings.POSTGRES_USER);Password=$($settings.POSTGRES_PASSWORD)"
+$env:RabbitMq__HostName = "localhost"
+$env:RabbitMq__Port = [int]$settings.RABBITMQ_PORT
+$env:RabbitMq__UserName = $settings.RABBITMQ_USER
+$env:RabbitMq__Password = $settings.RABBITMQ_PASSWORD
+$env:RabbitMq__VirtualHost = "/"
 dotnet run --project .\src\MediaApi\MediaApi.csproj
 ```
 
@@ -17,7 +22,7 @@ Mặc định API dùng `https://localhost:7258` và `http://localhost:5137` the
 - API dùng ASP.NET Core Minimal API, DTO riêng cho request/response, DI và `CancellationToken`.
 - Lỗi validation trả `application/problem+json`, gồm `status`, `title`, `detail`, mã `code` và `traceId`. Lỗi ngoài dự kiến được ghi log và trả lỗi 500 không lộ chi tiết exception.
 - Enum trong response JSON được viết dạng chuỗi PascalCase; các DTO job biểu diễn `TaskType` và `Status` dưới dạng chuỗi PascalCase.
-- API không xử lý video trong request. Tạo job chỉ ghi trạng thái Pending và Outbox message; RabbitMQ publisher/Worker chưa được triển khai.
+- API không xử lý video trong request. Tạo job ghi trạng thái Pending và Outbox message trong một transaction; BackgroundService publish qua RabbitMQ. Worker hiện chưa tiêu thụ message.
 
 ## `POST /videos`
 
@@ -49,7 +54,7 @@ Request JSON:
 
 `taskType` hỗ trợ `Thumbnail` hoặc `Metadata` (không phân biệt hoa thường). `Transcode` chưa được hỗ trợ và trả `400`. Video không tồn tại trả `404`.
 
-API tạo job Pending cùng Outbox message `VideoProcessingRequested` trong cùng PostgreSQL transaction. Thành công trả **202 Accepted**, `Location: /jobs/{jobId}` và body `JobResponse`. Message chưa được publish vì RabbitMQ/Outbox Publisher là phần việc sau.
+API tạo job Pending cùng Outbox message `VideoProcessingRequested` trong cùng PostgreSQL transaction. Thành công trả **202 Accepted**, `Location: /jobs/{jobId}` và body `JobResponse`. Outbox Publisher chuyển message tới RabbitMQ sau khi transaction commit; message có thể chưa được gửi ngay nếu broker đang unavailable. Xem [docs/RABBITMQ_FLOW.md](RABBITMQ_FLOW.md) để biết topology, retry và delivery semantics.
 
 ## `GET /videos`
 
@@ -75,10 +80,10 @@ Trả `JobResponse` gồm VideoId, TaskType, Status, Progress, AttemptCount, Max
 
 ## Kiểm thử
 
-Các request tích hợp dùng PostgreSQL thật và cấu hình database từ `ConnectionStrings__PostgreSql`:
+Các request tích hợp dùng PostgreSQL thật. Kiểm thử RabbitMQ cần broker đang chạy và cấu hình môi trường theo phần Chạy API:
 
 ```powershell
 dotnet test .\AsyncVideoProcessing.slnx
 ```
 
-Bộ test kiểm tra upload hợp lệ, chữ ký không hợp lệ, vượt giới hạn, tạo job/outbox, Video không tồn tại, task type sai/không hỗ trợ, lọc/phân trang Video, chi tiết Video/Results và trạng thái Job.
+Bộ test kiểm tra upload hợp lệ, chữ ký không hợp lệ, vượt giới hạn, tạo job/outbox, Video không tồn tại, task type sai/không hỗ trợ, lọc/phân trang Video, chi tiết Video/Results, trạng thái Job và publish message thực tới RabbitMQ.
