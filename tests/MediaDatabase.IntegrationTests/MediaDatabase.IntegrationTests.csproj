@@ -22,6 +22,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\AsyncVideoProcessing.Shared\AsyncVideoProcessing.Shared.csproj" />
     <ProjectReference Include="..\..\src\MediaApi\MediaApi.csproj" />
+    <ProjectReference Include="..\..\src\MediaWorker\MediaWorker.csproj" />
   </ItemGroup>
 
 </Project>

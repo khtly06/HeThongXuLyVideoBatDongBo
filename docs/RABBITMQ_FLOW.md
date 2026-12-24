@@ -40,10 +40,16 @@ Các tên biến môi trường .NET dùng dấu `__` để phân cấp. Có th�
 
 Khi RabbitMQ dừng, API vẫn có thể nhận yêu cầu: Job/Outbox đã commit, bản ghi vẫn Pending, RetryCount tăng và publisher tiếp tục thử khi broker sẵn sàng. Row lock và `SKIP LOCKED` tránh việc nhiều publisher chủ động gửi cùng một Outbox cùng lúc.
 
-Việc commit PostgreSQL và publish RabbitMQ không thể là một distributed transaction. Nếu broker đã nhận message nhưng process chết trước khi commit trạng thái Published, message có thể được gửi lại sau khi restart. Vì vậy delivery là **at-least-once**, không phải exactly-once. `MessageId` ổn định qua mọi lần retry; Worker consumer cần lưu/deduplicate MessageId một cách idempotent trước khi xử lý. Worker consumer hiện chưa triển khai.
+Việc commit PostgreSQL và publish RabbitMQ không thể là một distributed transaction. Nếu broker đã nhận message nhưng process chết trước khi commit trạng thái Published, message có thể được gửi lại sau khi restart. Vì vậy delivery là **at-least-once**, không phải exactly-once. `MessageId` ổn định qua mọi lần retry. Worker claim Job bằng cập nhật atomic và ACK duplicate đã Completed/Failed, giúp lần giao trùng không tạo thêm kết quả; mọi consumer tương lai cũng cần giữ xử lý idempotent theo Job/MessageId.
 
 ## Kiểm thử thực tế
 
 Integration test `RabbitMqOutboxPublisherIntegrationTests` chạy với PostgreSQL và RabbitMQ đang hoạt động, gọi API tạo Job, đọc message từ queue, xác nhận message persistent/metadata và Outbox Published sau confirm.
 
-Đã kiểm tra recovery thực tế với API đang chạy: dừng container RabbitMQ, gọi API tạo Job (HTTP 202), xác nhận Outbox Pending/RetryCount tăng; sau khi khởi động RabbitMQ, cùng Outbox chuyển Published và queue ghi nhận message. RabbitMQ CLI xác nhận exchange/queue durable. Bộ integration test tổng đạt 16/16 pass; build đạt 0 warning/0 error; package audit không phát hiện lỗ hổng. Dữ liệu outage test đã được dọn khỏi PostgreSQL và queue.
+Đã kiểm tra recovery thực tế với API đang chạy: dừng container RabbitMQ, gọi API tạo Job (HTTP 202), xác nhận Outbox Pending/RetryCount tăng; sau khi khởi động RabbitMQ, cùng Outbox chuyển Published và queue ghi nhận message. RabbitMQ CLI xác nhận exchange/queue durable. Bộ integration test tổng hiện có kiểm thử Worker thực tế; build đạt 0 warning/0 error; package audit không phát hiện lỗ hổng.
+
+## Worker consumer
+
+Media Worker dùng cùng exchange/queue/routing key, manual ACK và prefetch mặc định 1. Job được claim atomic theo status/lease/attempt, kết quả và trạng thái được lưu trước ACK. Lỗi xử lý được ghi vào Job; còn lượt thử thì NACK/requeue sau exponential backoff, hết lượt thì Job Failed và message ACK. Job đang được lease hoặc đã hoàn tất sẽ không được xử lý song song lần nữa.
+
+Tham khảo hướng dẫn chạy Worker trong README. Worker và API phải dùng chung đường dẫn vật lý Storage; Worker cần `ffmpeg` và `ffprobe`.

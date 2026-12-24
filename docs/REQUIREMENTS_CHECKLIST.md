@@ -1,6 +1,6 @@
 # Checklist khảo sát và yêu cầu
 
-Checklist phản ánh trạng thái đã kiểm tra đến tuần 4. “Chưa thực hiện” không có nghĩa chức năng đã được kiểm thử.
+Checklist phản ánh trạng thái đã kiểm tra đến tuần 5. “Chưa thực hiện” không có nghĩa chức năng đã được kiểm thử.
 
 ## Tuần 3 — Media API
 
@@ -55,25 +55,42 @@ Checklist phản ánh trạng thái đã kiểm tra đến tuần 4. “Chưa th
 | Publisher confirm và persistent delivery | Đã kiểm thử thực tế | Integration test đọc message thật từ queue, kiểm tra persistent delivery, metadata và Outbox Published sau confirm. |
 | Retry khi broker unavailable | Đã kiểm tra thực tế | Khi RabbitMQ dừng, Outbox vẫn Pending và RetryCount tăng (đã quan sát 2 lần thử). |
 | Phục hồi sau khi broker chạy lại | Đã kiểm tra thực tế | Cùng Outbox chuyển Published sau restart (RetryCount tiếp tục tăng trong outage); RabbitMQ queue ghi nhận message ready. Dữ liệu kiểm thử đã dọn. |
-| Integration test tổng | Đã kiểm thử thực tế | `dotnet test .\AsyncVideoProcessing.slnx`: 16 passed, 0 failed trên PostgreSQL và RabbitMQ thật. |
+| Integration test Tuần 4 | Đã kiểm thử thực tế | Tại thời điểm tích hợp API/Database/RabbitMQ: 16 passed, 0 failed trên PostgreSQL và RabbitMQ thật. |
 | Ngữ nghĩa delivery | Đã tài liệu hóa | At-least-once; MessageId ổn định để Worker consumer idempotent/deduplicate. Không tuyên bố exactly-once. |
+
+## Tuần 5 — Media Worker
+
+| Hạng mục | Trạng thái | Ghi chú |
+|---|---|---|
+| Cấu hình consumer RabbitMQ | Đã kiểm thử thực tế | Worker kết nối broker từ environment variables; khai báo durable topology; tự kết nối lại nếu broker unavailable. |
+| Consumer, prefetch và manual ACK | Đã kiểm thử thực tế | Consumer chạy trên queue thật, prefetch mặc định 1; ACK chỉ sau khi trạng thái/kết quả được lưu. |
+| Kiểm tra message/job/file | Đã kiểm thử thực tế | Kiểm tra message ID, correlation, task, quan hệ job-video và file nguồn; message sai bị reject. |
+| Claim job an toàn | Đã kiểm thử thực tế | SQL update atomic theo status/lease/AttemptCount; fencing ngăn attempt cũ ghi đè job đã được claim lại. |
+| Retry và terminal failure | Đã kiểm thử thực tế | AttemptCount/MaxAttempts; lỗi được lưu, requeue theo backoff đến Failed; test phục hồi khi source file xuất hiện. |
+| Metadata bằng FFprobe | Đã kiểm thử với video mẫu thật | Duration, width, height, frame rate, format, video/audio codec, file size được ghi JSON; width/height/duration cập nhật Video. |
+| Thumbnail bằng FFmpeg | Đã kiểm thử với video mẫu thật | FFmpeg tạo JPEG vào Storage; đường dẫn được lưu JobResult và file được kiểm tra tồn tại/không rỗng. |
+| Timeout, cancellation, tiến độ | Đã triển khai | `ProcessStartInfo.ArgumentList`, không shell; timeout cho tiến trình; progress dựa trên FFmpeg `out_time_us`; file output không truyền qua RabbitMQ. |
+| Lỗi file nguồn/FFprobe/FFmpeg | Đã kiểm thử thực tế | Test xác nhận job Failed sau MaxAttempts, không tạo JobResult giả và message được ACK sau khi lưu trạng thái. |
+| Integration test tổng | Đã kiểm thử thực tế | `dotnet test .\AsyncVideoProcessing.slnx`: 23 passed, 0 failed trên PostgreSQL/RabbitMQ thật và FFmpeg/FFprobe 9.1. |
+| RabbitMQ → Worker end-to-end | Đã kiểm thử | Worker test dùng queue riêng trên broker thật; API/Outbox được kiểm thử riêng trong các integration test. |
 
 ## Chức năng theo đề tài
 
 | Hạng mục | Trạng thái |
 |---|---|
 | Upload và truy vấn video qua API | Đã kiểm thử |
-| Tạo Job và truy vấn trạng thái | Đã kiểm thử; Worker chưa xử lý nên Job vẫn Pending |
-| Worker xử lý thumbnail/metadata/transcode | Chưa thực hiện |
-| RabbitMQ | API Publisher/retry đã kiểm thử; Worker consumer chưa thực hiện |
+| Tạo Job, xử lý trạng thái | Đã kiểm thử; Worker xử lý Thumbnail và Metadata |
+| Worker xử lý thumbnail | Đã kiểm thử bằng FFmpeg và video mẫu thật |
+| Worker xử lý metadata | Đã kiểm thử bằng FFprobe và video mẫu thật |
+| Worker transcode | Chưa thực hiện; API chưa hỗ trợ tạo tác vụ Transcode |
+| RabbitMQ | API Publisher và Worker consumer đã kiểm thử trên broker thật |
 | Web Client | Chưa thực hiện |
 | Docker Compose | Có PostgreSQL và RabbitMQ; API/Worker chưa container hóa |
-| Kiểm thử database/API/RabbitMQ | Đã có 16 test pass trên PostgreSQL và RabbitMQ thật |
-| Worker test | Chưa thực hiện |
+| Kiểm thử database/API/RabbitMQ/Worker | Đã có 23 test pass trên PostgreSQL, RabbitMQ và FFmpeg thật |
 | Tài liệu API, kiến trúc, checklist và database | Đã cập nhật |
 
 ## Việc cần làm tiếp
 
-1. Triển khai Worker consumer idempotent, ACK/retry và xử lý video thật.
-2. Dùng FFprobe để xác thực và trích xuất metadata media thực tế.
-3. Bổ sung kiểm thử Worker, upload lỗi và môi trường triển khai.
+1. Xây dựng Web Client để người dùng upload video và theo dõi Job.
+2. Triển khai Transcode nếu nằm trong phạm vi đồ án.
+3. Bổ sung triển khai container API/Worker và kiểm thử vận hành trên môi trường đích.

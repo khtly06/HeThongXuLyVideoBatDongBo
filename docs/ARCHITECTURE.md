@@ -26,10 +26,10 @@ Không xử lý video kéo dài trong HTTP request. API tiếp nhận yêu cầu
 | Thành phần | Trách nhiệm mục tiêu | Trạng thái hiện tại (đã kiểm tra đến tuần 4) |
 |---|---|---|
 | Media API | HTTP API cho upload, tạo job, tra cứu trạng thái/kết quả | Đã có các endpoint Video/Job, ghi PostgreSQL và outbox |
-| Media Worker | Nhận job và gọi FFmpeg/FFprobe để xử lý nền | Đã tạo project; chưa nhận hoặc xử lý message |
+| Media Worker | Nhận job và gọi FFmpeg/FFprobe để xử lý nền | Đã consume RabbitMQ; Thumbnail/Metadata được kiểm thử với video mẫu FFmpeg thật |
 | Shared | Chia sẻ entity và cấu hình database | Đã có entity, `MediaDbContext` và cấu hình EF Core |
 | PostgreSQL | Lưu video metadata, job, kết quả và outbox | Đã chạy PostgreSQL 16 cục bộ và áp dụng hai migration |
-| RabbitMQ | Chuyển thông điệp job giữa API/outbox và Worker | API khai báo durable exchange/queue và publish message persistent |
+| RabbitMQ | Chuyển thông điệp job giữa API/outbox và Worker | Durable exchange/queue; API publish persistent; Worker consume manual ACK/prefetch |
 | Outbox Publisher | Gửi message có thể thử lại sau khi DB commit | BackgroundService dùng row lock, publisher confirms và retry |
 | File Storage | Lưu video gốc và sản phẩm xử lý | Có thư mục giữ chỗ `storage/`; chưa có logic lưu file |
 | Web Client | Upload và hiển thị trạng thái/kết quả | Thư mục giữ chỗ, chưa có giao diện |
@@ -49,8 +49,8 @@ Entity, Fluent API và migration nằm trong `src/AsyncVideoProcessing.Shared/` 
 2. API xác thực dữ liệu, lưu file gốc và metadata.
 3. API ghi job cùng outbox message trong một giao dịch PostgreSQL.
 4. Outbox Publisher gửi message đến RabbitMQ và cập nhật trạng thái sau xác nhận publish.
-5. Worker (chưa triển khai tiêu thụ) sẽ nhận message, tải job/video, cập nhật tiến độ và tạo kết quả bằng FFmpeg/FFprobe.
-6. Worker lưu kết quả và trạng thái vào PostgreSQL, lưu file kết quả vào File Storage, sau đó ACK message.
+5. Worker kiểm tra message, claim Job bằng cập nhật atomic với attempt/lease, xác minh file nguồn và thực thi FFmpeg/FFprobe với timeout.
+6. Worker commit kết quả/trạng thái vào PostgreSQL, lưu thumbnail vào File Storage, sau đó ACK; lỗi được Retry hoặc Failed theo MaxAttempts.
 7. Client truy vấn API để theo dõi job và xem kết quả.
 
 Các bước trên là thiết kế; chỉ schema database và khung project hiện có trong code tuần 1.

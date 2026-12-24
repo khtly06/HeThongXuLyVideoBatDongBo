@@ -6,22 +6,21 @@
 
 - .NET 10, ASP.NET Core Minimal API, .NET Worker Service.
 - Entity Framework Core và PostgreSQL.
-- Docker Compose chạy PostgreSQL và RabbitMQ cho phát triển cục bộ. FFmpeg/FFprobe và Web Client chưa được tích hợp.
+- Docker Compose chạy PostgreSQL và RabbitMQ cho phát triển cục bộ; Media Worker dùng FFmpeg/FFprobe. Web Client chưa được tích hợp.
 
 ```text
 src/
   AsyncVideoProcessing.Shared/  Entity, DbContext, cấu hình EF Core
   MediaApi/                     ASP.NET Core API và migration
-  MediaWorker/                  Worker Service (khung ban đầu)
+  MediaWorker/                  RabbitMQ consumer và xử lý FFmpeg/FFprobe
 web/Media.Web/                  Dành cho Web Client
 tests/
-  MediaDatabase.IntegrationTests/ Kiểm thử API/PostgreSQL/RabbitMQ
-  Media.Worker.Tests/           Dành cho kiểm thử Worker
+  MediaDatabase.IntegrationTests/ Kiểm thử API/PostgreSQL/RabbitMQ/Worker
 docs/                           Tài liệu yêu cầu và kiến trúc
 storage/                        Dữ liệu cục bộ (không đưa nội dung vào Git)
 ```
 
-## Trạng thái sau tuần 4
+## Trạng thái sau tuần 5
 
 - Đã khảo sát cấu trúc, solution, project, cấu hình, entity, DbContext, migration và Git.
 - Đã chuẩn hóa README, `.gitignore`, cấu hình connection string và loại bỏ endpoint thời tiết mẫu.
@@ -30,11 +29,13 @@ storage/                        Dữ liệu cục bộ (không đưa nội dung 
 - Đã áp dụng hai migration và kiểm thử lưu/truy vấn Video–Job trên PostgreSQL 16 cục bộ.
 - Media API hỗ trợ upload, truy vấn Video/Job, lọc/phân trang và tạo Job với Outbox trong cùng transaction.
 - Upload mặc định giới hạn 500.000.000 byte; định dạng được nhận diện bằng chữ ký cơ bản, chưa dùng FFprobe.
-- Integration test API/Database/RabbitMQ: 16 test pass trên PostgreSQL và RabbitMQ thật.
-- Media API có Outbox Publisher nền, durable exchange/queue, persistent messages và publisher confirms; đã kiểm tra retry khi broker dừng rồi khởi động lại. Tuần 4 build 0 warning/0 error và package audit không phát hiện lỗ hổng.
+- Integration test API/Database/RabbitMQ/Worker: 23 test pass; Worker xử lý video mẫu sinh bằng FFmpeg thật.
+- Media API publish qua Outbox; Media Worker consume RabbitMQ với manual ACK, prefetch, claim job có lease và retry có giới hạn.
+- FFmpeg/FFprobe 9.1 đã chạy thực tế: tạo thumbnail JPEG, đọc duration/dimensions/frame rate/format/video+audio codec/file size, lưu metadata vào PostgreSQL.
+- Build đạt 0 warning/0 error và package audit không phát hiện lỗ hổng.
 - Tài khoản database và RabbitMQ chỉ nằm trong `.env` cục bộ (được Git ignore), không commit vào source.
 - `/health` chỉ xác nhận API đang phản hồi, không kiểm tra kết nối database.
-- Worker hiện chỉ là khung dịch vụ nền, chưa nhận hay xử lý công việc video.
+- Worker xử lý Thumbnail và Metadata; Transcode và Web Client chưa được triển khai.
 
 ## Database tuần 2
 
@@ -52,10 +53,43 @@ $env:RabbitMq__HostName = "localhost"
 $env:RabbitMq__Port = [int]$settings.RABBITMQ_PORT
 $env:RabbitMq__UserName = $settings.RABBITMQ_USER
 $env:RabbitMq__Password = $settings.RABBITMQ_PASSWORD
-dotnet ef database update --project .\src\MediaApi\MediaApi.csproj --startup-project .\src\MediaApi\MediaApi.csproj
 $env:RabbitMq__VirtualHost = "/"
-dotnet test .\AsyncVideoProcessing.slnx
+$env:MediaWorker__FfmpegPath = "ffmpeg"
+$env:MediaWorker__FfprobePath = "ffprobe"
+dotnet ef database update --project .\src\MediaApi\MediaApi.csproj --startup-project .\src\MediaApi\MediaApi.csproj
+dotnet test .\AsyncVideoProcessing.slnx -m:1
 ```
+
+## Chạy Media API và Worker
+
+Worker cần cùng PostgreSQL, RabbitMQ và thư mục Storage mà API sử dụng. Cài FFmpeg/FFprobe và bảo đảm `ffmpeg`/`ffprobe` nằm trong `PATH` (hoặc đặt `MediaWorker__FfmpegPath` và `MediaWorker__FfprobePath` thành đường dẫn executable). Toàn bộ integration test cũng cần các biến này. Trong mỗi terminal, nạp cấu hình:
+
+```powershell
+$settings = ConvertFrom-StringData ((Get-Content .\.env) -join "`n")
+$env:ConnectionStrings__PostgreSql = "Host=localhost;Port=$($settings.POSTGRES_PORT);Database=$($settings.POSTGRES_DB);Username=$($settings.POSTGRES_USER);Password=$($settings.POSTGRES_PASSWORD)"
+$env:RabbitMq__HostName = "localhost"
+$env:RabbitMq__Port = [int]$settings.RABBITMQ_PORT
+$env:RabbitMq__UserName = $settings.RABBITMQ_USER
+$env:RabbitMq__Password = $settings.RABBITMQ_PASSWORD
+$env:RabbitMq__VirtualHost = "/"
+$env:MediaWorker__FfmpegPath = "ffmpeg"
+$env:MediaWorker__FfprobePath = "ffprobe"
+```
+
+Chạy API trong một terminal để nhận request và publish Outbox:
+
+```powershell
+dotnet run --project .\src\MediaApi\MediaApi.csproj
+```
+
+Trong terminal khác, nạp cùng cấu hình và chạy Worker độc lập:
+
+```powershell
+$env:MediaWorker__StorageRootPath = (Resolve-Path .\storage).Path
+dotnet run --project .\src\MediaWorker\MediaWorker.csproj
+```
+
+`MediaWorker__StorageRootPath` phải trỏ đúng Storage mà API sử dụng. Có thể cấu hình timeout, lease và prefetch bằng `MediaWorker__ProcessingTimeoutSeconds`, `MediaWorker__LeaseDurationSeconds`, `MediaWorker__PrefetchCount`. Lease mặc định dài hơn tổng timeout xử lý để tránh claim trùng khi một tiến trình còn hoạt động. Chi tiết queue/ACK/retry xem [docs/RABBITMQ_FLOW.md](docs/RABBITMQ_FLOW.md) và checklist.
 
 ## Kiểm tra môi trường và build
 

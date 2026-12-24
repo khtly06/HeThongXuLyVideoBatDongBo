@@ -22,7 +22,7 @@ Mặc định API dùng `https://localhost:7258` và `http://localhost:5137` the
 - API dùng ASP.NET Core Minimal API, DTO riêng cho request/response, DI và `CancellationToken`.
 - Lỗi validation trả `application/problem+json`, gồm `status`, `title`, `detail`, mã `code` và `traceId`. Lỗi ngoài dự kiến được ghi log và trả lỗi 500 không lộ chi tiết exception.
 - Enum trong response JSON được viết dạng chuỗi PascalCase; các DTO job biểu diễn `TaskType` và `Status` dưới dạng chuỗi PascalCase.
-- API không xử lý video trong request. Tạo job ghi trạng thái Pending và Outbox message trong một transaction; BackgroundService publish qua RabbitMQ. Worker hiện chưa tiêu thụ message.
+- API không xử lý video trong request. Tạo job ghi trạng thái Pending và Outbox message trong một transaction; BackgroundService publish qua RabbitMQ. Media Worker độc lập consume message và xử lý nền.
 
 ## `POST /videos`
 
@@ -54,7 +54,7 @@ Request JSON:
 
 `taskType` hỗ trợ `Thumbnail` hoặc `Metadata` (không phân biệt hoa thường). `Transcode` chưa được hỗ trợ và trả `400`. Video không tồn tại trả `404`.
 
-API tạo job Pending cùng Outbox message `VideoProcessingRequested` trong cùng PostgreSQL transaction. Thành công trả **202 Accepted**, `Location: /jobs/{jobId}` và body `JobResponse`. Outbox Publisher chuyển message tới RabbitMQ sau khi transaction commit; message có thể chưa được gửi ngay nếu broker đang unavailable. Xem [docs/RABBITMQ_FLOW.md](RABBITMQ_FLOW.md) để biết topology, retry và delivery semantics.
+API tạo job Pending cùng Outbox message `VideoProcessingRequested` trong cùng PostgreSQL transaction. Thành công trả **202 Accepted**, `Location: /jobs/{jobId}` và body `JobResponse`. Outbox Publisher chuyển message tới RabbitMQ sau khi transaction commit; message có thể chưa được gửi ngay nếu broker đang unavailable. Media Worker nhận message và cập nhật trạng thái/kết quả bất đồng bộ. Xem [docs/RABBITMQ_FLOW.md](RABBITMQ_FLOW.md) để biết topology, retry và delivery semantics.
 
 ## `GET /videos`
 
