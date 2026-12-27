@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Globalization;
 using AsyncVideoProcessing.Shared.Data;
 using AsyncVideoProcessing.Shared.Entities;
 using AsyncVideoProcessing.Shared.Messaging;
@@ -62,6 +63,7 @@ public sealed class Worker(
             UserName = settings.UserName,
             Password = settings.Password,
             VirtualHost = settings.VirtualHost,
+            ClientProvidedName = $"MediaWorker-{settings.Queue}",
             AutomaticRecoveryEnabled = true,
             NetworkRecoveryInterval = TimeSpan.FromSeconds(5),
             ConsumerDispatchConcurrency = 1
@@ -69,20 +71,38 @@ public sealed class Worker(
         await using var connection = await factory.CreateConnectionAsync(stoppingToken);
         await using var channel = await connection.CreateChannelAsync(
             new CreateChannelOptions(
-                publisherConfirmationsEnabled: false,
-                publisherConfirmationTrackingEnabled: false,
+                publisherConfirmationsEnabled: true,
+                publisherConfirmationTrackingEnabled: true,
                 consumerDispatchConcurrency: 1),
             stoppingToken);
 
-        await channel.ExchangeDeclareAsync(
-            settings.Exchange,
-            ExchangeType.Direct,
+        await channel.ExchangeDeclareAsync(settings.Exchange, ExchangeType.Direct, durable: true, cancellationToken: stoppingToken);
+        await channel.ExchangeDeclareAsync(settings.RetryExchange, ExchangeType.Direct, durable: true, cancellationToken: stoppingToken);
+        await channel.ExchangeDeclareAsync(settings.DeadLetterExchange, ExchangeType.Direct, durable: true, cancellationToken: stoppingToken);
+        await channel.QueueDeclareAsync(
+            settings.Queue,
             durable: true,
+            exclusive: false,
             autoDelete: false,
             arguments: null,
             cancellationToken: stoppingToken);
+        var retryArguments = new Dictionary<string, object?>
+        {
+            ["x-queue-type"] = "quorum",
+            ["x-dead-letter-exchange"] = settings.Exchange,
+            ["x-dead-letter-routing-key"] = settings.RoutingKey,
+            ["x-dead-letter-strategy"] = "at-least-once",
+            ["x-overflow"] = "reject-publish"
+        };
         await channel.QueueDeclareAsync(
-            settings.Queue,
+            settings.RetryQueue,
+            durable: true,
+            exclusive: false,
+            autoDelete: false,
+            arguments: retryArguments,
+            cancellationToken: stoppingToken);
+        await channel.QueueDeclareAsync(
+            settings.DeadLetterQueue,
             durable: true,
             exclusive: false,
             autoDelete: false,
@@ -92,6 +112,18 @@ public sealed class Worker(
             settings.Queue,
             settings.Exchange,
             settings.RoutingKey,
+            arguments: null,
+            cancellationToken: stoppingToken);
+        await channel.QueueBindAsync(
+            settings.RetryQueue,
+            settings.RetryExchange,
+            settings.RetryRoutingKey,
+            arguments: null,
+            cancellationToken: stoppingToken);
+        await channel.QueueBindAsync(
+            settings.DeadLetterQueue,
+            settings.DeadLetterExchange,
+            settings.DeadLetterRoutingKey,
             arguments: null,
             cancellationToken: stoppingToken);
         await channel.BasicQosAsync(
@@ -108,43 +140,108 @@ public sealed class Worker(
                 return;
             }
 
+            using var messageScope = logger.BeginScope(new Dictionary<string, object?>
+            {
+                ["MessageId"] = delivery.BasicProperties.MessageId,
+                ["CorrelationId"] = delivery.BasicProperties.CorrelationId
+            });
+            logger.LogInformation("Worker received RabbitMQ delivery.");
+            Guid? messageJobId = null;
             try
             {
                 var message = DeserializeAndValidate(delivery);
-                var outcome = await HandleMessageAsync(message, stoppingToken);
-                if (outcome.Requeue)
+                messageJobId = message.JobId;
+                using (logger.BeginScope(new Dictionary<string, object?>
                 {
-                    await Task.Delay(GetRetryDelay(outcome.AttemptCount), stoppingToken);
-                    await channel.BasicNackAsync(
-                        delivery.DeliveryTag,
-                        multiple: false,
-                        requeue: true,
-                        stoppingToken);
-                }
-                else
+                    ["JobId"] = message.JobId
+                }))
                 {
-                    await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false, stoppingToken);
+                    var outcome = await HandleMessageAsync(message, stoppingToken);
+                    switch (outcome.Disposition)
+                    {
+                        case MessageDisposition.Acknowledge:
+                            await AcknowledgeAsync(channel, delivery, stoppingToken);
+                            break;
+                        case MessageDisposition.Retry:
+                            await PublishRetryAndAcknowledgeAsync(
+                                channel,
+                                delivery,
+                                GetRetryDelay(outcome.AttemptCount),
+                                incrementInfrastructureRetry: false,
+                                stoppingToken);
+                            break;
+                        case MessageDisposition.Defer:
+                            await PublishRetryAndAcknowledgeAsync(
+                                channel,
+                                delivery,
+                                outcome.Delay,
+                                incrementInfrastructureRetry: false,
+                                stoppingToken);
+                            break;
+                        case MessageDisposition.DeadLetter:
+                            await PublishDeadLetterAndAcknowledgeAsync(
+                                channel,
+                                delivery,
+                                outcome.Reason,
+                                stoppingToken);
+                            break;
+                    }
                 }
             }
             catch (InvalidDataException exception)
             {
                 logger.LogError(
                     exception,
-                    "Rejecting invalid RabbitMQ message {MessageId}.",
-                    delivery.BasicProperties.MessageId);
-                await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: false, stoppingToken);
+                    "Invalid RabbitMQ message for job {JobId}; routing to dead-letter queue.",
+                    messageJobId);
+                try
+                {
+                    await PublishDeadLetterAndAcknowledgeAsync(
+                        channel,
+                        delivery,
+                        exception.Message,
+                        stoppingToken);
+                }
+                catch (Exception publishException)
+                {
+                    logger.LogError(
+                        publishException,
+                        "Could not confirm dead-letter publish; retaining invalid delivery for redelivery.");
+                    await NackForRedeliveryAsync(
+                        channel,
+                        delivery,
+                        stoppingToken.IsCancellationRequested ? CancellationToken.None : stoppingToken);
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
-                await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: true, CancellationToken.None);
+                await NackForRedeliveryAsync(channel, delivery, CancellationToken.None);
             }
             catch (Exception exception)
             {
                 logger.LogError(
                     exception,
-                    "Message {MessageId} processing failed unexpectedly; requeueing.",
-                    delivery.BasicProperties.MessageId);
-                await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: true, stoppingToken);
+                    "Message handling failed for job {JobId}; scheduling bounded infrastructure retry.",
+                    messageJobId);
+                try
+                {
+                    await RouteInfrastructureFailureAsync(
+                        channel,
+                        delivery,
+                        exception.Message,
+                        stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    await NackForRedeliveryAsync(channel, delivery, CancellationToken.None);
+                }
+                catch (Exception publishException)
+                {
+                    logger.LogError(
+                        publishException,
+                        "Could not confirm retry/dead-letter publish; retaining delivery for redelivery.");
+                    await NackForRedeliveryAsync(channel, delivery, stoppingToken);
+                }
             }
         };
 
@@ -158,6 +255,10 @@ public sealed class Worker(
             settings.Queue,
             workerOptions.Value.PrefetchCount,
             consumerTag);
+        logger.LogInformation(
+            "Worker recovery topology ready: retry queue {RetryQueue}, dead-letter queue {DeadLetterQueue}.",
+            settings.RetryQueue,
+            settings.DeadLetterQueue);
 
         while (!stoppingToken.IsCancellationRequested && connection.IsOpen && channel.IsOpen)
         {
@@ -180,10 +281,11 @@ public sealed class Worker(
             .SingleOrDefaultAsync(job => job.Id == message.JobId, cancellationToken);
         if (existingJob is null)
         {
-            logger.LogWarning("Message references missing job {JobId}; acknowledging it.", message.JobId);
-            return new MessageHandlingOutcome(false, 0);
+            logger.LogWarning("Message references a missing job; routing to dead-letter queue.");
+            return MessageHandlingOutcome.DeadLetter("Referenced job does not exist.");
         }
 
+        logger.LogInformation("Worker received job in status {Status}.", existingJob.Status);
         if (existingJob.VideoId != message.VideoId
             || existingJob.TaskType.ToString() != message.TaskType)
         {
@@ -191,7 +293,7 @@ public sealed class Worker(
                 message.JobId,
                 "RabbitMQ message does not match the persisted job.",
                 cancellationToken);
-            return new MessageHandlingOutcome(false, existingJob.AttemptCount);
+            return MessageHandlingOutcome.DeadLetter("Message does not match the persisted job.");
         }
 
         var now = DateTimeOffset.UtcNow;
@@ -225,6 +327,8 @@ public sealed class Worker(
             .Include(item => item.Video)
             .SingleAsync(item => item.Id == message.JobId, cancellationToken);
 
+        using var processingSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var leaseTask = MaintainLeaseAsync(job.Id, job.AttemptCount, processingSource);
         try
         {
             var sourcePath = storage.ResolveSourcePath(job.Video.OriginalFilePath);
@@ -241,10 +345,10 @@ public sealed class Worker(
                 sourcePath,
                 job.Video.FileSize,
                 (progress, token) => UpdateProgressAsync(job.Id, job.AttemptCount, progress, token),
-                cancellationToken);
+                processingSource.Token);
             try
             {
-                await SaveCompletionAsync(job.Id, job.AttemptCount, result, cancellationToken);
+                await SaveCompletionAsync(job.Id, job.AttemptCount, result, processingSource.Token);
             }
             catch
             {
@@ -261,7 +365,7 @@ public sealed class Worker(
                 job.TaskType,
                 job.Id,
                 job.VideoId);
-            return new MessageHandlingOutcome(false, job.AttemptCount);
+            return MessageHandlingOutcome.Acknowledge;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -274,19 +378,41 @@ public sealed class Worker(
         }
         catch (Exception exception)
         {
+            if (exception is InvalidDataException or NotSupportedException)
+            {
+                await MarkClaimFailedAsync(job.Id, job.AttemptCount, exception.Message, CancellationToken.None);
+                logger.LogError(
+                    exception,
+                    "Permanent processing error for job attempt {AttemptCount}; routing to dead-letter queue.",
+                    job.AttemptCount);
+                return MessageHandlingOutcome.DeadLetter(exception.Message);
+            }
+
             var retry = await ReturnToRetryAsync(
                 job.Id,
                 job.AttemptCount,
                 exception.Message,
-                cancellationToken);
+                CancellationToken.None);
             logger.LogWarning(
                 exception,
-                "Job {JobId} attempt {AttemptCount}/{MaxAttempts} failed; status is {Status}.",
-                job.Id,
-                job.AttemptCount + 1,
+                "Job attempt {AttemptCount}/{MaxAttempts} failed; status is {Status}.",
+                job.AttemptCount,
                 job.MaxAttempts,
                 retry ? ProcessingJobStatus.Retry : ProcessingJobStatus.Failed);
-            return new MessageHandlingOutcome(retry, job.AttemptCount);
+            return retry
+                ? MessageHandlingOutcome.Retry(job.AttemptCount)
+                : MessageHandlingOutcome.DeadLetter("Maximum job processing attempts reached.");
+        }
+        finally
+        {
+            processingSource.Cancel();
+            try
+            {
+                await leaseTask;
+            }
+            catch (OperationCanceledException) when (processingSource.IsCancellationRequested)
+            {
+            }
         }
     }
 
@@ -298,36 +424,57 @@ public sealed class Worker(
         var job = await dbContext.Jobs.AsNoTracking().SingleOrDefaultAsync(
             item => item.Id == jobId,
             cancellationToken);
-        if (job is null
-            || job.Status is ProcessingJobStatus.Completed or ProcessingJobStatus.Failed or ProcessingJobStatus.Cancelled)
+        if (job is null)
         {
-            return new MessageHandlingOutcome(false, 0);
+            return MessageHandlingOutcome.DeadLetter("Referenced job does not exist.");
+        }
+
+        if (job.Status is ProcessingJobStatus.Completed or ProcessingJobStatus.Cancelled)
+        {
+            return MessageHandlingOutcome.Acknowledge;
+        }
+
+        if (job.Status == ProcessingJobStatus.Failed)
+        {
+            return MessageHandlingOutcome.DeadLetter(
+                job.ErrorMessage ?? "Job has already failed.");
         }
 
         if (job.Status == ProcessingJobStatus.Processing
             && job.LeaseExpiresAt > DateTimeOffset.UtcNow)
         {
             logger.LogInformation(
-                "Job {JobId} is already claimed until {LeaseExpiresAt}; retaining RabbitMQ message for redelivery.",
-                jobId,
+                "Job is already claimed until {LeaseExpiresAt}; delaying duplicate delivery.",
                 job.LeaseExpiresAt);
-            return new MessageHandlingOutcome(true, job.AttemptCount);
+            return MessageHandlingOutcome.Defer(
+                job.LeaseExpiresAt.Value - DateTimeOffset.UtcNow);
         }
 
         if (job.AttemptCount >= job.MaxAttempts)
         {
-            await MarkFailedAsync(
-                jobId,
-                "Maximum processing attempts reached before the job could be claimed.",
-                cancellationToken);
-            return new MessageHandlingOutcome(false, job.AttemptCount);
+            if (job.Status == ProcessingJobStatus.Processing)
+            {
+                await MarkExpiredClaimFailedAsync(
+                    jobId,
+                    "Maximum processing attempts reached before the expired lease could be recovered.",
+                    cancellationToken);
+            }
+            else
+            {
+                await MarkFailedAsync(
+                    jobId,
+                    "Maximum processing attempts reached before the job could be claimed.",
+                    cancellationToken);
+            }
+
+            return MessageHandlingOutcome.DeadLetter("Maximum job processing attempts reached.");
         }
 
         logger.LogWarning(
-            "Job {JobId} could not be claimed from status {Status}; retaining message for retry.",
-            jobId,
-            job.Status);
-        return new MessageHandlingOutcome(true, job.AttemptCount);
+            "Recovering unclaimed job from status {Status} with attempt {AttemptCount}.",
+            job.Status,
+            job.AttemptCount);
+        return MessageHandlingOutcome.Retry(job.AttemptCount);
     }
 
     private async Task SaveCompletionAsync(
@@ -435,6 +582,97 @@ public sealed class Worker(
         return retry;
     }
 
+    private async Task MarkClaimFailedAsync(
+        Guid jobId,
+        int attemptCount,
+        string errorMessage,
+        CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        await using var dbContext = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+        await dbContext.Jobs
+            .Where(job => job.Id == jobId
+                && job.Status == ProcessingJobStatus.Processing
+                && job.AttemptCount == attemptCount)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(job => job.Status, ProcessingJobStatus.Failed)
+                    .SetProperty(job => job.Progress, 0)
+                    .SetProperty(job => job.ErrorMessage, TruncateError(errorMessage))
+                    .SetProperty(job => job.CompletedAt, now)
+                    .SetProperty(job => job.UpdatedAt, now)
+                    .SetProperty(job => job.LeaseExpiresAt, (DateTimeOffset?)null),
+                cancellationToken);
+    }
+
+    private async Task MarkExpiredClaimFailedAsync(
+        Guid jobId,
+        string errorMessage,
+        CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        await using var dbContext = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+        await dbContext.Jobs
+            .Where(job => job.Id == jobId
+                && job.Status == ProcessingJobStatus.Processing
+                && job.AttemptCount >= job.MaxAttempts
+                && (job.LeaseExpiresAt == null || job.LeaseExpiresAt <= now))
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(job => job.Status, ProcessingJobStatus.Failed)
+                    .SetProperty(job => job.Progress, 0)
+                    .SetProperty(job => job.ErrorMessage, TruncateError(errorMessage))
+                    .SetProperty(job => job.CompletedAt, now)
+                    .SetProperty(job => job.UpdatedAt, now)
+                    .SetProperty(job => job.LeaseExpiresAt, (DateTimeOffset?)null),
+                cancellationToken);
+    }
+
+    private async Task MaintainLeaseAsync(
+        Guid jobId,
+        int attemptCount,
+        CancellationTokenSource processingSource)
+    {
+        var intervalSeconds = Math.Max(1, workerOptions.Value.LeaseDurationSeconds / 3);
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(intervalSeconds));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(processingSource.Token))
+            {
+                var now = DateTimeOffset.UtcNow;
+                await using var dbContext = await dbContextFactory.CreateDbContextAsync(processingSource.Token);
+                var updated = await dbContext.Jobs
+                    .Where(job => job.Id == jobId
+                        && job.Status == ProcessingJobStatus.Processing
+                        && job.AttemptCount == attemptCount
+                        && job.LeaseExpiresAt > now)
+                    .ExecuteUpdateAsync(
+                        setters => setters
+                            .SetProperty(
+                                job => job.LeaseExpiresAt,
+                                now.AddSeconds(workerOptions.Value.LeaseDurationSeconds))
+                            .SetProperty(job => job.UpdatedAt, now),
+                        processingSource.Token);
+                if (updated != 1)
+                {
+                    throw new InvalidOperationException(
+                        $"Worker lost the lease for job '{jobId}' attempt {attemptCount}.");
+                }
+
+                logger.LogDebug("Renewed processing lease until {LeaseExpiresAt}.",
+                    now.AddSeconds(workerOptions.Value.LeaseDurationSeconds));
+            }
+        }
+        catch (OperationCanceledException) when (processingSource.IsCancellationRequested)
+        {
+        }
+        catch
+        {
+            processingSource.Cancel();
+            throw;
+        }
+    }
+
     private async Task MarkFailedAsync(
         Guid jobId,
         string errorMessage,
@@ -448,7 +686,7 @@ public sealed class Worker(
             .ExecuteUpdateAsync(
                 setters => setters
                     .SetProperty(job => job.Status, ProcessingJobStatus.Failed)
-                    .SetProperty(job => job.ErrorMessage, errorMessage)
+                    .SetProperty(job => job.ErrorMessage, TruncateError(errorMessage))
                     .SetProperty(job => job.CompletedAt, now)
                     .SetProperty(job => job.UpdatedAt, now)
                     .SetProperty(job => job.LeaseExpiresAt, (DateTimeOffset?)null)
@@ -465,15 +703,186 @@ public sealed class Worker(
         return TimeSpan.FromSeconds(Math.Min(baseDelay * Math.Pow(2, exponent), maxDelay));
     }
 
+    private async Task RouteInfrastructureFailureAsync(
+        IChannel channel,
+        BasicDeliverEventArgs delivery,
+        string failureReason,
+        CancellationToken cancellationToken)
+    {
+        var retryCount = ReadInfrastructureRetryCount(delivery.BasicProperties.Headers);
+        var maxRetries = Math.Clamp(workerOptions.Value.MaxInfrastructureRetries, 1, 100);
+        if (retryCount >= maxRetries)
+        {
+            logger.LogError(
+                "Infrastructure retry limit {MaxRetries} reached; routing message to dead-letter queue.",
+                maxRetries);
+            await PublishDeadLetterAndAcknowledgeAsync(
+                channel,
+                delivery,
+                $"Infrastructure retry limit ({maxRetries}) reached: {failureReason}",
+                cancellationToken);
+            return;
+        }
+
+        await PublishRetryAndAcknowledgeAsync(
+            channel,
+            delivery,
+            GetRetryDelay(retryCount + 1),
+            incrementInfrastructureRetry: true,
+            cancellationToken);
+        logger.LogWarning(
+            "Scheduled infrastructure retry {RetryCount}/{MaxRetries}.",
+            retryCount + 1,
+            maxRetries);
+    }
+
+    private async Task PublishRetryAndAcknowledgeAsync(
+        IChannel channel,
+        BasicDeliverEventArgs delivery,
+        TimeSpan delay,
+        bool incrementInfrastructureRetry,
+        CancellationToken cancellationToken)
+    {
+        var sourceHeaders = delivery.BasicProperties.Headers;
+        var headers = sourceHeaders is null
+            ? new Dictionary<string, object?>()
+            : new Dictionary<string, object?>(sourceHeaders);
+        var retryCount = ReadInfrastructureRetryCount(sourceHeaders);
+        if (incrementInfrastructureRetry)
+        {
+            headers["x-worker-infrastructure-retry-count"] = (long)(retryCount + 1);
+        }
+
+        var properties = CopyProperties(
+            delivery.BasicProperties,
+            headers,
+            Math.Max(1, (long)Math.Ceiling(delay.TotalMilliseconds)).ToString(CultureInfo.InvariantCulture));
+        var settings = rabbitMqOptions.Value;
+        await channel.BasicPublishAsync(
+            settings.RetryExchange,
+            settings.RetryRoutingKey,
+            mandatory: true,
+            properties,
+            delivery.Body,
+            cancellationToken);
+        logger.LogInformation(
+            "Retry message confirmed by RabbitMQ; delay {DelayMilliseconds} ms, infrastructure retry {RetryCount}.",
+            (long)Math.Ceiling(delay.TotalMilliseconds),
+            incrementInfrastructureRetry ? retryCount + 1 : retryCount);
+        await AcknowledgeAsync(channel, delivery, cancellationToken);
+    }
+
+    private async Task PublishDeadLetterAndAcknowledgeAsync(
+        IChannel channel,
+        BasicDeliverEventArgs delivery,
+        string reason,
+        CancellationToken cancellationToken)
+    {
+        var sourceHeaders = delivery.BasicProperties.Headers;
+        var headers = sourceHeaders is null
+            ? new Dictionary<string, object?>()
+            : new Dictionary<string, object?>(sourceHeaders);
+        headers["x-dead-letter-reason"] = TruncateError(reason);
+        var properties = CopyProperties(delivery.BasicProperties, headers, expiration: null);
+        var settings = rabbitMqOptions.Value;
+        await channel.BasicPublishAsync(
+            settings.DeadLetterExchange,
+            settings.DeadLetterRoutingKey,
+            mandatory: true,
+            properties,
+            delivery.Body,
+            cancellationToken);
+        logger.LogError(
+            "Dead-letter message confirmed by RabbitMQ: {Reason}.",
+            reason);
+        await AcknowledgeAsync(channel, delivery, cancellationToken);
+    }
+
+    private async Task AcknowledgeAsync(
+        IChannel channel,
+        BasicDeliverEventArgs delivery,
+        CancellationToken cancellationToken)
+    {
+        await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false, cancellationToken);
+        logger.LogInformation("RabbitMQ delivery ACKed.");
+    }
+
+    private async Task NackForRedeliveryAsync(
+        IChannel channel,
+        BasicDeliverEventArgs delivery,
+        CancellationToken cancellationToken)
+    {
+        await channel.BasicNackAsync(
+            delivery.DeliveryTag,
+            multiple: false,
+            requeue: true,
+            cancellationToken);
+        logger.LogWarning("RabbitMQ delivery NACKed with requeue because a confirmed handoff was not possible.");
+    }
+
+    private static BasicProperties CopyProperties(
+        IReadOnlyBasicProperties source,
+        IDictionary<string, object?> headers,
+        string? expiration) =>
+        new()
+        {
+            Persistent = true,
+            MessageId = source.MessageId,
+            CorrelationId = source.CorrelationId,
+            ContentType = source.ContentType,
+            ContentEncoding = source.ContentEncoding,
+            Type = source.Type,
+            AppId = source.AppId,
+            Headers = headers,
+            Expiration = expiration
+        };
+
+    private static int ReadInfrastructureRetryCount(IDictionary<string, object?>? headers)
+    {
+        if (headers is null
+            || !headers.TryGetValue("x-worker-infrastructure-retry-count", out var value))
+        {
+            return 0;
+        }
+
+        return value switch
+        {
+            byte number => number,
+            short number => number < 0 ? 0 : number,
+            int number => Math.Max(0, number),
+            long number => (int)Math.Clamp(number, 0, int.MaxValue),
+            byte[] bytes when int.TryParse(
+                System.Text.Encoding.UTF8.GetString(bytes),
+                NumberStyles.Integer,
+                CultureInfo.InvariantCulture,
+                out var parsed) => Math.Max(0, parsed),
+            _ => int.MaxValue
+        };
+    }
+
+    private static string TruncateError(string message) =>
+        message.Length > 2_000 ? message[..2_000] : message;
+
     private void ValidateOptions()
     {
         var worker = workerOptions.Value;
+        var rabbit = rabbitMqOptions.Value;
         if (string.IsNullOrWhiteSpace(worker.FfmpegPath)
             || string.IsNullOrWhiteSpace(worker.FfprobePath)
-            || worker.LeaseDurationSeconds <= (long)worker.ProcessingTimeoutSeconds * 2 + 30)
+            || worker.LeaseDurationSeconds <= (long)Math.Clamp(worker.ProcessingTimeoutSeconds, 10, 86_400) * 2 + 30
+            || worker.MaxInfrastructureRetries < 1
+            || string.IsNullOrWhiteSpace(rabbit.Exchange)
+            || string.IsNullOrWhiteSpace(rabbit.Queue)
+            || string.IsNullOrWhiteSpace(rabbit.RoutingKey)
+            || string.IsNullOrWhiteSpace(rabbit.RetryExchange)
+            || string.IsNullOrWhiteSpace(rabbit.RetryQueue)
+            || string.IsNullOrWhiteSpace(rabbit.RetryRoutingKey)
+            || string.IsNullOrWhiteSpace(rabbit.DeadLetterExchange)
+            || string.IsNullOrWhiteSpace(rabbit.DeadLetterQueue)
+            || string.IsNullOrWhiteSpace(rabbit.DeadLetterRoutingKey))
         {
             throw new InvalidOperationException(
-                "Configure FFmpeg/FFprobe paths and a lease duration greater than twice the processing timeout.");
+                "Configure FFmpeg/FFprobe paths, queue topology, a positive retry limit, and a lease duration greater than twice the processing timeout.");
         }
     }
 
@@ -511,5 +920,30 @@ public sealed class Worker(
         return message;
     }
 
-    private sealed record MessageHandlingOutcome(bool Requeue, int AttemptCount);
+    private enum MessageDisposition
+    {
+        Acknowledge,
+        Retry,
+        Defer,
+        DeadLetter
+    }
+
+    private sealed record MessageHandlingOutcome(
+        MessageDisposition Disposition,
+        int AttemptCount = 0,
+        TimeSpan Delay = default,
+        string Reason = "")
+    {
+        public static MessageHandlingOutcome Acknowledge { get; } =
+            new(MessageDisposition.Acknowledge);
+
+        public static MessageHandlingOutcome Retry(int attemptCount) =>
+            new(MessageDisposition.Retry, attemptCount);
+
+        public static MessageHandlingOutcome Defer(TimeSpan delay) =>
+            new(MessageDisposition.Defer, Delay: delay > TimeSpan.Zero ? delay : TimeSpan.FromSeconds(1));
+
+        public static MessageHandlingOutcome DeadLetter(string reason) =>
+            new(MessageDisposition.DeadLetter, Reason: reason);
+    }
 }

@@ -12,6 +12,7 @@ public sealed class WorkerOptions
     public int LeaseDurationSeconds { get; set; } = 900;
     public int RetryBaseDelaySeconds { get; set; } = 2;
     public int RetryMaxDelaySeconds { get; set; } = 60;
+    public int MaxInfrastructureRetries { get; set; } = 5;
 }
 
 public sealed class WorkerRabbitMqOptions
@@ -26,4 +27,10 @@ public sealed class WorkerRabbitMqOptions
     public string Exchange { get; set; } = "video.processing";
     public string Queue { get; set; } = "video.processing";
     public string RoutingKey { get; set; } = "video.processing.requested";
+    public string RetryExchange { get; set; } = "video.processing.retry";
+    public string RetryQueue { get; set; } = "video.processing.retry";
+    public string RetryRoutingKey { get; set; } = "video.processing.retry";
+    public string DeadLetterExchange { get; set; } = "video.processing.dead-letter";
+    public string DeadLetterQueue { get; set; } = "video.processing.dead-letter";
+    public string DeadLetterRoutingKey { get; set; } = "video.processing.dead-letter";
 }

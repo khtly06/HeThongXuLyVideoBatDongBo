@@ -1,6 +1,6 @@
 # Checklist khảo sát và yêu cầu
 
-Checklist phản ánh trạng thái đã kiểm tra đến tuần 5. “Chưa thực hiện” không có nghĩa chức năng đã được kiểm thử.
+Checklist phản ánh trạng thái đã kiểm tra đến tuần 6. “Chưa thực hiện” không có nghĩa chức năng đã được kiểm thử.
 
 ## Tuần 3 — Media API
 
@@ -64,15 +64,31 @@ Checklist phản ánh trạng thái đã kiểm tra đến tuần 5. “Chưa th
 |---|---|---|
 | Cấu hình consumer RabbitMQ | Đã kiểm thử thực tế | Worker kết nối broker từ environment variables; khai báo durable topology; tự kết nối lại nếu broker unavailable. |
 | Consumer, prefetch và manual ACK | Đã kiểm thử thực tế | Consumer chạy trên queue thật, prefetch mặc định 1; ACK chỉ sau khi trạng thái/kết quả được lưu. |
-| Kiểm tra message/job/file | Đã kiểm thử thực tế | Kiểm tra message ID, correlation, task, quan hệ job-video và file nguồn; message sai bị reject. |
+| Kiểm tra message/job/file | Đã kiểm thử thực tế | Kiểm tra message ID, correlation, task, quan hệ job-video và file nguồn; message sai được handoff vào DLQ ở Tuần 6. |
 | Claim job an toàn | Đã kiểm thử thực tế | SQL update atomic theo status/lease/AttemptCount; fencing ngăn attempt cũ ghi đè job đã được claim lại. |
-| Retry và terminal failure | Đã kiểm thử thực tế | AttemptCount/MaxAttempts; lỗi được lưu, requeue theo backoff đến Failed; test phục hồi khi source file xuất hiện. |
+| Retry và terminal failure | Đã kiểm thử thực tế | AttemptCount/MaxAttempts; lỗi được lưu, handoff Retry Queue có TTL đến Failed; test phục hồi khi source file xuất hiện. |
 | Metadata bằng FFprobe | Đã kiểm thử với video mẫu thật | Duration, width, height, frame rate, format, video/audio codec, file size được ghi JSON; width/height/duration cập nhật Video. |
 | Thumbnail bằng FFmpeg | Đã kiểm thử với video mẫu thật | FFmpeg tạo JPEG vào Storage; đường dẫn được lưu JobResult và file được kiểm tra tồn tại/không rỗng. |
 | Timeout, cancellation, tiến độ | Đã triển khai | `ProcessStartInfo.ArgumentList`, không shell; timeout cho tiến trình; progress dựa trên FFmpeg `out_time_us`; file output không truyền qua RabbitMQ. |
 | Lỗi file nguồn/FFprobe/FFmpeg | Đã kiểm thử thực tế | Test xác nhận job Failed sau MaxAttempts, không tạo JobResult giả và message được ACK sau khi lưu trạng thái. |
 | Integration test tổng | Đã kiểm thử thực tế | `dotnet test .\AsyncVideoProcessing.slnx`: 23 passed, 0 failed trên PostgreSQL/RabbitMQ thật và FFmpeg/FFprobe 9.1. |
 | RabbitMQ → Worker end-to-end | Đã kiểm thử | Worker test dùng queue riêng trên broker thật; API/Outbox được kiểm thử riêng trong các integration test. |
+
+## Tuần 6 — Xử lý lỗi và phục hồi
+
+| Hạng mục | Trạng thái | Ghi chú |
+|---|---|---|
+| Main Queue, Retry Queue, Dead Letter Queue | Đã kiểm thử thực tế | Durable exchange/queue; Retry Queue là quorum, TTL per-message và `at-least-once` dead-letter về Main Queue. |
+| Handoff retry/DLQ và ACK | Đã kiểm thử thực tế | Persistent publish bật Publisher Confirms; chỉ ACK delivery cũ sau khi broker xác nhận; lỗi handoff giữ/requeue delivery chưa ACK. |
+| Retry hữu hạn và phân loại lỗi | Đã kiểm thử thực tế | `MaxAttempts` giới hạn xử lý Job; `MaxInfrastructureRetries` giới hạn lỗi DB/handoff; media không hợp lệ/message sai vào DLQ. |
+| Lưu ErrorMessage | Đã kiểm thử thực tế | Lỗi Job được ghi trước handoff DLQ. Trong outage Database, không thể ghi DB; lý do cuối được lưu trong header DLQ. |
+| Idempotency và claim an toàn | Đã kiểm thử thực tế | Atomic claim theo status/lease/attempt và fencing; duplicate không tạo JobResult trùng; không ghi đè kết quả Completed. |
+| Lease renewal và expired recovery | Đã kiểm thử thực tế | Heartbeat và tiến độ FFmpeg gia hạn lease; lease hết hạn còn attempt được claim lại; hết lượt chuyển Failed/DLQ. |
+| Worker shutdown khi đang xử lý | Đã kiểm thử thực tế | Worker dừng khi giữ delivery chưa ACK; replacement Worker nhận lại và hoàn tất Job, chỉ một JobResult. |
+| RabbitMQ đóng kết nối Worker | Đã kiểm thử thực tế | RabbitMQ Management API đóng kết nối đang hoạt động; Worker kết nối lại và xử lý Job mới. |
+| PostgreSQL không khả dụng | Đã kiểm thử thực tế | Worker dùng kết nối DB hỏng riêng; số lần retry hữu hạn và message được xác nhận handoff vào DLQ. |
+| Logging | Đã triển khai | Structured scope theo JobId/MessageId/CorrelationId; có log nhận, FFmpeg, retry, lỗi, confirm, ACK/NACK; không log credentials. |
+| Integration test tổng | Đã kiểm thử thực tế | `dotnet test .\AsyncVideoProcessing.slnx -m:1 --no-build --no-restore`: 30 passed, 0 failed. |
 
 ## Chức năng theo đề tài
 
@@ -86,7 +102,7 @@ Checklist phản ánh trạng thái đã kiểm tra đến tuần 5. “Chưa th
 | RabbitMQ | API Publisher và Worker consumer đã kiểm thử trên broker thật |
 | Web Client | Chưa thực hiện |
 | Docker Compose | Có PostgreSQL và RabbitMQ; API/Worker chưa container hóa |
-| Kiểm thử database/API/RabbitMQ/Worker | Đã có 23 test pass trên PostgreSQL, RabbitMQ và FFmpeg thật |
+| Kiểm thử database/API/RabbitMQ/Worker | Đã có 30 test pass trên PostgreSQL, RabbitMQ và FFmpeg thật |
 | Tài liệu API, kiến trúc, checklist và database | Đã cập nhật |
 
 ## Việc cần làm tiếp
@@ -94,3 +110,4 @@ Checklist phản ánh trạng thái đã kiểm tra đến tuần 5. “Chưa th
 1. Xây dựng Web Client để người dùng upload video và theo dõi Job.
 2. Triển khai Transcode nếu nằm trong phạm vi đồ án.
 3. Bổ sung triển khai container API/Worker và kiểm thử vận hành trên môi trường đích.
+4. Xây dựng quy trình quan sát, khôi phục và phát lại message từ DLQ trên môi trường triển khai.

@@ -58,6 +58,7 @@ public sealed class ExternalVideoProcessor(
             };
 
             var duration = metadata.DurationSeconds.GetValueOrDefault();
+            logger.LogInformation("Starting FFmpeg thumbnail generation for job {JobId}.", jobId);
             await RunProgressProcessAsync(
                 options.Value.FfmpegPath,
                 arguments,

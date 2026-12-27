@@ -20,7 +20,7 @@ docs/                           Tài liệu yêu cầu và kiến trúc
 storage/                        Dữ liệu cục bộ (không đưa nội dung vào Git)
 ```
 
-## Trạng thái sau tuần 5
+## Trạng thái sau tuần 6
 
 - Đã khảo sát cấu trúc, solution, project, cấu hình, entity, DbContext, migration và Git.
 - Đã chuẩn hóa README, `.gitignore`, cấu hình connection string và loại bỏ endpoint thời tiết mẫu.
@@ -29,8 +29,9 @@ storage/                        Dữ liệu cục bộ (không đưa nội dung 
 - Đã áp dụng hai migration và kiểm thử lưu/truy vấn Video–Job trên PostgreSQL 16 cục bộ.
 - Media API hỗ trợ upload, truy vấn Video/Job, lọc/phân trang và tạo Job với Outbox trong cùng transaction.
 - Upload mặc định giới hạn 500.000.000 byte; định dạng được nhận diện bằng chữ ký cơ bản, chưa dùng FFprobe.
-- Integration test API/Database/RabbitMQ/Worker: 23 test pass; Worker xử lý video mẫu sinh bằng FFmpeg thật.
-- Media API publish qua Outbox; Media Worker consume RabbitMQ với manual ACK, prefetch, claim job có lease và retry có giới hạn.
+- Integration test API/Database/RabbitMQ/Worker: 30 test pass trên PostgreSQL và RabbitMQ thật; Worker xử lý video mẫu bằng FFmpeg/FFprobe.
+- Worker có Main/Retry/Dead Letter Queue bền vững; retry hữu hạn, publish confirm trước ACK, phân biệt lỗi vĩnh viễn/tạm thời và lưu lỗi Job.
+- Claim Job atomic có fencing, gia hạn lease; Worker phục hồi delivery chưa ACK sau shutdown, job hết lease và kết nối RabbitMQ bị đóng.
 - FFmpeg/FFprobe 9.1 đã chạy thực tế: tạo thumbnail JPEG, đọc duration/dimensions/frame rate/format/video+audio codec/file size, lưu metadata vào PostgreSQL.
 - Build đạt 0 warning/0 error và package audit không phát hiện lỗ hổng.
 - Tài khoản database và RabbitMQ chỉ nằm trong `.env` cục bộ (được Git ignore), không commit vào source.
@@ -54,6 +55,7 @@ $env:RabbitMq__Port = [int]$settings.RABBITMQ_PORT
 $env:RabbitMq__UserName = $settings.RABBITMQ_USER
 $env:RabbitMq__Password = $settings.RABBITMQ_PASSWORD
 $env:RabbitMq__VirtualHost = "/"
+$env:RabbitMq__ManagementPort = [int]$settings.RABBITMQ_MANAGEMENT_PORT
 $env:MediaWorker__FfmpegPath = "ffmpeg"
 $env:MediaWorker__FfprobePath = "ffprobe"
 dotnet ef database update --project .\src\MediaApi\MediaApi.csproj --startup-project .\src\MediaApi\MediaApi.csproj
@@ -89,7 +91,7 @@ $env:MediaWorker__StorageRootPath = (Resolve-Path .\storage).Path
 dotnet run --project .\src\MediaWorker\MediaWorker.csproj
 ```
 
-`MediaWorker__StorageRootPath` phải trỏ đúng Storage mà API sử dụng. Có thể cấu hình timeout, lease và prefetch bằng `MediaWorker__ProcessingTimeoutSeconds`, `MediaWorker__LeaseDurationSeconds`, `MediaWorker__PrefetchCount`. Lease mặc định dài hơn tổng timeout xử lý để tránh claim trùng khi một tiến trình còn hoạt động. Chi tiết queue/ACK/retry xem [docs/RABBITMQ_FLOW.md](docs/RABBITMQ_FLOW.md) và checklist.
+`MediaWorker__StorageRootPath` phải trỏ đúng Storage mà API sử dụng. Có thể cấu hình timeout, lease, prefetch và giới hạn retry hạ tầng qua `MediaWorker__ProcessingTimeoutSeconds`, `MediaWorker__LeaseDurationSeconds`, `MediaWorker__PrefetchCount`, `MediaWorker__MaxInfrastructureRetries`. Chi tiết queue/ACK/retry xem [docs/RABBITMQ_FLOW.md](docs/RABBITMQ_FLOW.md), [hướng dẫn kiểm thử](docs/TESTING.md) và checklist.
 
 ## Kiểm tra môi trường và build
 
@@ -127,3 +129,4 @@ Publisher gửi Outbox message theo cơ chế at-least-once. `MessageId` giữ n
 - [Thiết kế database](docs/DATABASE_DESIGN.md)
 - [Tài liệu Media API](docs/API_DOCUMENTATION.md)
 - [Luồng RabbitMQ và Transactional Outbox](docs/RABBITMQ_FLOW.md)
+- [Hướng dẫn kiểm thử và phục hồi lỗi](docs/TESTING.md)
