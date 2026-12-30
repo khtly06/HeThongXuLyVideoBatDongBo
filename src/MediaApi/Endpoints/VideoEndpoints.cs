@@ -31,6 +31,11 @@ public static class VideoEndpoints
             .Produces<VideoResponse>()
             .ProducesProblem(StatusCodes.Status404NotFound);
 
+        group.MapGet("/{id:guid}/results/{resultId:guid}/file", GetResultFileAsync)
+            .WithName("GetVideoResultFile")
+            .Produces(StatusCodes.Status200OK, contentType: "image/jpeg")
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         return endpoints;
     }
 
@@ -177,6 +182,7 @@ public static class VideoEndpoints
         int pageSize = 20,
         string? status = null,
         string? taskType = null,
+        string? search = null,
         string sortOrder = "desc",
         CancellationToken cancellationToken = default)
     {
@@ -230,6 +236,13 @@ public static class VideoEndpoints
         }
 
         var query = dbContext.Videos.AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var normalizedSearch = search.Trim();
+            var pattern = $"%{EscapeLikePattern(normalizedSearch)}%";
+            query = query.Where(video => EF.Functions.ILike(video.OriginalFileName, pattern, "\\"));
+        }
+
         if (selectedStatus.HasValue && selectedTaskType.HasValue)
         {
             query = query.Where(video => video.Jobs.Any(job =>
@@ -294,6 +307,40 @@ public static class VideoEndpoints
             : Results.Ok(ApiResponseMapping.ToResponse(video));
     }
 
+    private static async Task<IResult> GetResultFileAsync(
+        Guid id,
+        Guid resultId,
+        MediaDbContext dbContext,
+        IVideoStorage storage,
+        CancellationToken cancellationToken)
+    {
+        var result = await dbContext.JobResults
+            .AsNoTracking()
+            .Where(item => item.Id == resultId
+                && item.Job.VideoId == id
+                && item.ResultType == "Thumbnail"
+                && item.OutputFilePath != null)
+            .Select(item => item.OutputFilePath)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (result is null)
+        {
+            return ApiErrors.Problem(
+                StatusCodes.Status404NotFound,
+                "result_file_not_found",
+                "Result file not found",
+                "No thumbnail file exists for this video and result.");
+        }
+
+        var stream = storage.OpenRead(result);
+        return stream is null
+            ? ApiErrors.Problem(
+                StatusCodes.Status404NotFound,
+                "result_file_not_found",
+                "Result file not found",
+                "The thumbnail file is not available in storage.")
+            : Results.File(stream, "image/jpeg");
+    }
+
     private static async Task<int> ReadHeaderAsync(
         IFormFile file,
         byte[] header,
@@ -320,6 +367,11 @@ public static class VideoEndpoints
         var safeName = Path.GetFileName(fileName.Replace('\\', '/'));
         return new string(safeName.Where(character => !char.IsControl(character)).ToArray()).Trim();
     }
+
+    private static string EscapeLikePattern(string value) =>
+        value.Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("%", "\\%", StringComparison.Ordinal)
+            .Replace("_", "\\_", StringComparison.Ordinal);
 
     private static bool TryParseEnum<TEnum>(string value, out TEnum result)
         where TEnum : struct, Enum =>

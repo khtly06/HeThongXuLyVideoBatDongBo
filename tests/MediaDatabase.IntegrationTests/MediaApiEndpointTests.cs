@@ -244,6 +244,164 @@ public sealed class MediaApiEndpointTests(ApiApplicationFactory factory) : IClas
         }
     }
 
+    [Fact]
+    public async Task Dashboard_summary_counts_persisted_videos_and_job_statuses()
+    {
+        using var client = await CreateClientAsync();
+        using var baselineResponse = await client.GetAsync("/dashboard/summary");
+        Assert.Equal(HttpStatusCode.OK, baselineResponse.StatusCode);
+        var baseline = await baselineResponse.Content.ReadFromJsonAsync<DashboardResponse>(ResponseJsonOptions);
+        Assert.NotNull(baseline);
+
+        var videoId = await CreateVideoAsync();
+        try
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            var dbContext = scope.ServiceProvider.GetRequiredService<MediaDbContext>();
+            var now = DateTimeOffset.UtcNow;
+            dbContext.Jobs.AddRange(
+                CreateJob(videoId, ProcessingJobStatus.Pending, now),
+                CreateJob(videoId, ProcessingJobStatus.Processing, now),
+                CreateJob(videoId, ProcessingJobStatus.Completed, now),
+                CreateJob(videoId, ProcessingJobStatus.Failed, now));
+            await dbContext.SaveChangesAsync();
+
+            using var response = await client.GetAsync("/dashboard/summary");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var summary = await response.Content.ReadFromJsonAsync<DashboardResponse>(ResponseJsonOptions);
+            Assert.NotNull(summary);
+            Assert.Equal(baseline.TotalVideos + 1, summary.TotalVideos);
+            Assert.Equal(baseline.TotalJobs + 4, summary.TotalJobs);
+            Assert.Equal(baseline.PendingJobs + 1, summary.PendingJobs);
+            Assert.Equal(baseline.ProcessingJobs + 1, summary.ProcessingJobs);
+            Assert.Equal(baseline.CompletedJobs + 1, summary.CompletedJobs);
+            Assert.Equal(baseline.FailedJobs + 1, summary.FailedJobs);
+        }
+        finally
+        {
+            await DeleteVideoAsync(videoId);
+        }
+    }
+
+    [Fact]
+    public async Task Thumbnail_result_file_endpoint_serves_only_persisted_file_for_video()
+    {
+        using var client = await CreateClientAsync();
+        var videoId = await CreateVideoAsync();
+        var jobId = Guid.NewGuid();
+        var resultId = Guid.NewGuid();
+        const string relativePath = "outputs/api-test-thumbnail.jpg";
+        var absolutePath = Path.Combine(factory.StorageRoot, "outputs", "api-test-thumbnail.jpg");
+        var imageBytes = new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 };
+        Directory.CreateDirectory(Path.GetDirectoryName(absolutePath)!);
+        await File.WriteAllBytesAsync(absolutePath, imageBytes);
+
+        try
+        {
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var dbContext = scope.ServiceProvider.GetRequiredService<MediaDbContext>();
+                dbContext.Jobs.Add(new ProcessingJob
+                {
+                    Id = jobId,
+                    VideoId = videoId,
+                    TaskType = ProcessingTaskType.Thumbnail,
+                    Status = ProcessingJobStatus.Completed,
+                    Progress = 100,
+                    AttemptCount = 1,
+                    MaxAttempts = 3,
+                    CreatedAt = DateTimeOffset.UtcNow,
+                    CompletedAt = DateTimeOffset.UtcNow,
+                    UpdatedAt = DateTimeOffset.UtcNow,
+                    Results =
+                    [
+                        new JobResult
+                        {
+                            Id = resultId,
+                            ResultType = "Thumbnail",
+                            OutputFilePath = relativePath,
+                            CreatedAt = DateTimeOffset.UtcNow
+                        }
+                    ]
+                });
+                await dbContext.SaveChangesAsync();
+            }
+
+            using var response = await client.GetAsync(
+                $"/videos/{videoId}/results/{resultId}/file");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("image/jpeg", response.Content.Headers.ContentType?.MediaType);
+            Assert.Equal(imageBytes, await response.Content.ReadAsByteArrayAsync());
+
+            using var wrongVideoResponse = await client.GetAsync(
+                $"/videos/{Guid.NewGuid()}/results/{resultId}/file");
+            Assert.Equal(HttpStatusCode.NotFound, wrongVideoResponse.StatusCode);
+        }
+        finally
+        {
+            await DeleteVideoAsync(videoId);
+            File.Delete(absolutePath);
+        }
+    }
+
+    [Fact]
+    public async Task Web_client_origin_is_allowed_by_api_cors_policy()
+    {
+        using var client = await CreateClientAsync();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/dashboard/summary");
+        request.Headers.Add("Origin", "http://localhost:8080");
+
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(
+            "http://localhost:8080",
+            Assert.Single(response.Headers.GetValues("Access-Control-Allow-Origin")));
+    }
+
+    [Fact]
+    public async Task Video_list_search_filters_by_original_file_name_on_the_server()
+    {
+        using var client = await CreateClientAsync();
+        var matchingVideoId = await CreateVideoAsync(originalFileName: "demo-matching-video.mp4");
+        var otherVideoId = await CreateVideoAsync(originalFileName: "unrelated-video.mp4");
+        try
+        {
+            using var response = await client.GetAsync("/videos?search=MATCHING&page=1&pageSize=10");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var page = await response.Content.ReadFromJsonAsync<PagedResponse<VideoListItemResponse>>(
+                ResponseJsonOptions);
+            Assert.NotNull(page);
+            Assert.Equal(1, page.TotalCount);
+            Assert.Equal(matchingVideoId, Assert.Single(page.Items).Id);
+        }
+        finally
+        {
+            await DeleteVideoAsync(matchingVideoId);
+            await DeleteVideoAsync(otherVideoId);
+        }
+    }
+
+    private static ProcessingJob CreateJob(
+        Guid videoId,
+        ProcessingJobStatus status,
+        DateTimeOffset now) =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            VideoId = videoId,
+            TaskType = ProcessingTaskType.Metadata,
+            Status = status,
+            Progress = status == ProcessingJobStatus.Completed ? 100 : 0,
+            AttemptCount = 0,
+            MaxAttempts = 3,
+            CreatedAt = now,
+            UpdatedAt = now,
+            CompletedAt = status == ProcessingJobStatus.Completed || status == ProcessingJobStatus.Failed
+                ? now
+                : null
+        };
+
     private async Task<HttpClient> CreateClientAsync()
     {
         var client = factory.CreateClient();
@@ -251,14 +409,16 @@ public sealed class MediaApiEndpointTests(ApiApplicationFactory factory) : IClas
         return client;
     }
 
-    private async Task<Guid> CreateVideoAsync(DateTimeOffset? createdAt = null)
+    private async Task<Guid> CreateVideoAsync(
+        DateTimeOffset? createdAt = null,
+        string originalFileName = "api-test.mp4")
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<MediaDbContext>();
         var video = new Video
         {
             Id = Guid.NewGuid(),
-            OriginalFileName = "api-test.mp4",
+            OriginalFileName = originalFileName,
             StoredFileName = $"{Guid.NewGuid():N}.mp4",
             OriginalFilePath = "originals/api-test.mp4",
             ContentType = "video/mp4",

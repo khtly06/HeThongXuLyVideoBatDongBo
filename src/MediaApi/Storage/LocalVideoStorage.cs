@@ -75,6 +75,14 @@ public sealed class LocalVideoStorage : IVideoStorage
         return Task.CompletedTask;
     }
 
+    public Stream? OpenRead(string relativePath)
+    {
+        var path = ResolvePath(relativePath);
+        return File.Exists(path)
+            ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)
+            : null;
+    }
+
     private string ResolvePath(string relativePath)
     {
         if (Path.IsPathRooted(relativePath))
@@ -82,7 +90,10 @@ public sealed class LocalVideoStorage : IVideoStorage
             throw new InvalidOperationException("Video storage paths must be relative.");
         }
 
-        var fullPath = Path.GetFullPath(Path.Combine(_rootPath, relativePath));
+        var normalizedPath = relativePath
+            .Replace('\\', Path.DirectorySeparatorChar)
+            .Replace('/', Path.DirectorySeparatorChar);
+        var fullPath = Path.GetFullPath(Path.Combine(_rootPath, normalizedPath));
         if (!fullPath.StartsWith(_rootPathWithSeparator, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException("Video storage path resolves outside the configured root.");

@@ -66,6 +66,7 @@ Trả danh sách phân trang, sắp xếp theo `CreatedAt` (ID dùng để phân
 | `pageSize` | 20 | Từ 1 đến 100 |
 | `status` | không lọc | Pending, Processing, Completed, Failed, Retry, Cancelled |
 | `taskType` | không lọc | Thumbnail, Metadata, Transcode |
+| `search` | không lọc | Tìm chuỗi con trong tên tệp gốc |
 | `sortOrder` | desc | asc hoặc desc |
 
 Khi truyền đồng thời `status` và `taskType`, một Job của Video phải thỏa cả hai điều kiện. Lỗi tham số trả `400`. Response là `PagedResponse<VideoListItemResponse>` gồm items, page, pageSize, totalCount, totalPages.
@@ -77,6 +78,18 @@ Trả `VideoResponse`, bao gồm thông tin file, danh sách Jobs và kết qu�
 ## `GET /jobs/{id}`
 
 Trả `JobResponse` gồm VideoId, TaskType, Status, Progress, AttemptCount, MaxAttempts, thông báo lỗi, các mốc thời gian và Results. Không tìm thấy Job trả `404` (`job_not_found`).
+
+## `GET /dashboard/summary`
+
+Trả số liệu được đếm trực tiếp từ PostgreSQL: `totalVideos`, `totalJobs`, `pendingJobs`, `processingJobs`, `completedJobs` và `failedJobs`. Các Job ở trạng thái Retry/Cancelled vẫn nằm trong `totalJobs`, nhưng không cộng vào các nhóm trạng thái riêng phía trên.
+
+## `GET /videos/{id}/results/{resultId}/file`
+
+Trả ảnh JPEG của kết quả Thumbnail khi Result thuộc Video đó và tệp tồn tại trong Storage. Kết quả không tồn tại, không phải Thumbnail hoặc tệp chưa được lưu trả `404` (`result_file_not_found`). Endpoint không cung cấp đường dẫn file tùy ý.
+
+## Web Client và CORS
+
+Web Client tĩnh nằm trong `web/Media.Web`. API cho phép origin `http://localhost:8080` và `http://127.0.0.1:8080` theo cấu hình `WebClient:AllowedOrigins`; tùy môi trường có thể đặt danh sách origin chính xác bằng `WebClient__AllowedOrigins__0`, `WebClient__AllowedOrigins__1`, ... Không dùng wildcard origin.
 
 ## Kiểm thử
 

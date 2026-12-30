@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f6f8">
+  <title>MediaFlow — Xử lý video bất đồng bộ</title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css?v=8">
+  <script src="./app.js?v=8" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#dashboard" aria-label="MediaFlow trang tổng quan">
+        <span class="brand-mark"><span></span><span></span><span></span></span>
+        <span>media<span class="brand-light">flow</span><small>VIDEO WORKSPACE</small></span>
+      </a>
+
+      <div class="workspace-label">KHÔNG GIAN LÀM VIỆC</div>
+      <nav class="main-nav" aria-label="Điều hướng chính">
+        <a href="#dashboard" data-nav="dashboard"><span class="nav-icon">◫</span>Tổng quan</a>
+        <a href="#videos" data-nav="videos"><span class="nav-icon">▤</span>Thư viện video<span class="nav-count" id="sidebar-video-count">—</span></a>
+        <a href="#upload" data-nav="upload"><span class="nav-icon">↥</span>Tải video lên</a>
+        <a href="#jobs" data-nav="jobs"><span class="nav-icon">◷</span>Theo dõi tác vụ</a>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <div class="connection-card">
+          <span class="connection-dot" id="connection-dot"></span>
+          <div><strong id="connection-label">Đang kết nối</strong><small id="connection-address">Media API</small></div>
+        </div>
+        <button class="sidebar-help" id="open-settings" type="button"><span>⚙</span> Cấu hình kết nối API</button>
+        <div class="sidebar-foot">ĐỒ ÁN PHÁT TRIỂN ỨNG DỤNG PHÂN TÁN<br>ĐỀ TÀI 14 · ASYNC VIDEO</div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div class="breadcrumbs"><span>Không gian làm việc</span><b>/</b><strong id="page-crumb">Tổng quan</strong></div>
+        <div class="topbar-actions">
+          <span class="environment"><i></i> HỆ THỐNG LOCAL</span>
+          <button class="icon-button" id="refresh-page" type="button" aria-label="Tải lại dữ liệu" title="Tải lại dữ liệu">↻</button>
+          <div class="avatar" title="MediaFlow">MF</div>
+        </div>
+      </header>
+      <div id="app-content" class="page-content" aria-live="polite"></div>
+      <footer class="page-footer"><span>MediaFlow · Hệ thống xử lý video bất đồng bộ</span><span>Dữ liệu hiển thị được tải trực tiếp từ Media API</span></footer>
+    </main>
+  </div>
+
+  <dialog id="settings-dialog" class="settings-dialog">
+    <form method="dialog" id="settings-form">
+      <div class="dialog-heading"><div><span class="eyebrow">KẾT NỐI HỆ THỐNG</span><h2>Cấu hình Media API</h2></div><button class="icon-button" value="cancel" aria-label="Đóng">×</button></div>
+      <p class="muted">Nhập địa chỉ API đang chạy. Mặc định là Media API cục bộ.</p>
+      <label class="field-label" for="api-base-url">Địa chỉ API</label>
+      <input id="api-base-url" name="apiBaseUrl" type="url" placeholder="http://localhost:5137" required>
+      <div class="dialog-actions"><button class="button button-quiet" value="cancel">Hủy</button><button class="button button-primary" id="save-settings" value="default">Lưu cấu hình</button></div>
+    </form>
+  </dialog>
+
+  <div id="toast-region" class="toast-region" aria-live="assertive" aria-atomic="true"></div>
+</body>
+</html>

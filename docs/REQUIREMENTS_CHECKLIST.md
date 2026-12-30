@@ -1,6 +1,6 @@
 # Checklist khảo sát và yêu cầu
 
-Checklist phản ánh trạng thái đã kiểm tra đến tuần 6. “Chưa thực hiện” không có nghĩa chức năng đã được kiểm thử.
+Checklist phản ánh trạng thái đã kiểm tra đến tuần 7. “Chưa thực hiện” không có nghĩa chức năng đã được kiểm thử.
 
 ## Tuần 3 — Media API
 
@@ -90,6 +90,22 @@ Checklist phản ánh trạng thái đã kiểm tra đến tuần 6. “Chưa th
 | Logging | Đã triển khai | Structured scope theo JobId/MessageId/CorrelationId; có log nhận, FFmpeg, retry, lỗi, confirm, ACK/NACK; không log credentials. |
 | Integration test tổng | Đã kiểm thử thực tế | `dotnet test .\AsyncVideoProcessing.slnx -m:1 --no-build --no-restore`: 30 passed, 0 failed. |
 
+## Tuần 7 — Web Client
+
+| Hạng mục | Trạng thái | Ghi chú |
+|---|---|---|
+| Giao diện HTML/CSS/JavaScript tiếng Việt | Đã kiểm tra trên trình duyệt | Responsive layout; không dùng framework hoặc dữ liệu mẫu. |
+| Tổng quan dữ liệu | Đã kiểm tra thực tế | `/dashboard/summary` đếm Video/Job từ PostgreSQL; test xác minh các trạng thái. |
+| Upload video | Đã kiểm tra thực tế | Qua form multipart thật, hiển thị tên/dung lượng; API 201 đưa người dùng tới chi tiết. |
+| Xử lý lỗi upload | Đã kiểm tra thực tế | Video có chữ ký không hợp lệ trả HTTP 400 và giao diện hiện thông báo tiếng Việt. |
+| Danh sách/tìm kiếm/lọc Video | Đã kiểm thử thực tế | API hỗ trợ phân trang, lọc trạng thái và tìm tên tệp không phân biệt hoa thường; CORS cho localhost. |
+| Tạo Thumbnail và Metadata | Đã kiểm tra end-to-end | Trình duyệt tạo Job qua API; Outbox/RabbitMQ/Worker xử lý video sample thật. |
+| Theo dõi trạng thái Job | Đã kiểm tra thực tế | Polling mỗi 3 giây; UI dừng polling ở trạng thái terminal. |
+| Hiển thị Metadata | Đã kiểm tra thực tế | Chỉ đọc ResultData từ Database; trình duyệt hiển thị duration, dimensions, frame rate, format và codecs. |
+| Hiển thị Thumbnail | Đã kiểm tra thực tế | Ảnh được tải từ endpoint chỉ trả Result Thumbnail đã lưu cho đúng Video; ảnh thực tế load thành công. |
+| Kết nối API và lỗi HTTP | Đã kiểm tra thực tế | Có trạng thái kết nối, cấu hình địa chỉ API, loading, Problem Details và thông báo lỗi. |
+| Kiểm thử API tổng | Đã kiểm thử thực tế | Tổng suite: 34 passed, 0 failed trên PostgreSQL/RabbitMQ và FFmpeg/FFprobe thật. |
+
 ## Chức năng theo đề tài
 
 | Hạng mục | Trạng thái |
@@ -100,14 +116,13 @@ Checklist phản ánh trạng thái đã kiểm tra đến tuần 6. “Chưa th
 | Worker xử lý metadata | Đã kiểm thử bằng FFprobe và video mẫu thật |
 | Worker transcode | Chưa thực hiện; API chưa hỗ trợ tạo tác vụ Transcode |
 | RabbitMQ | API Publisher và Worker consumer đã kiểm thử trên broker thật |
-| Web Client | Chưa thực hiện |
+| Web Client | Đã kiểm tra thực tế với Media API và Worker |
 | Docker Compose | Có PostgreSQL và RabbitMQ; API/Worker chưa container hóa |
-| Kiểm thử database/API/RabbitMQ/Worker | Đã có 30 test pass trên PostgreSQL, RabbitMQ và FFmpeg thật |
-| Tài liệu API, kiến trúc, checklist và database | Đã cập nhật |
+| Kiểm thử database/API/RabbitMQ/Worker | Đã có 34 test pass trên PostgreSQL, RabbitMQ và FFmpeg thật |
+| Tài liệu API, kiến trúc, checklist, database và chạy Web Client | Đã cập nhật |
 
 ## Việc cần làm tiếp
 
-1. Xây dựng Web Client để người dùng upload video và theo dõi Job.
-2. Triển khai Transcode nếu nằm trong phạm vi đồ án.
-3. Bổ sung triển khai container API/Worker và kiểm thử vận hành trên môi trường đích.
-4. Xây dựng quy trình quan sát, khôi phục và phát lại message từ DLQ trên môi trường triển khai.
+1. Triển khai Transcode nếu nằm trong phạm vi đồ án.
+2. Bổ sung triển khai container API/Worker/Web và kiểm thử vận hành trên môi trường đích.
+3. Xây dựng quy trình quan sát, khôi phục và phát lại message từ DLQ trên môi trường triển khai.

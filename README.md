@@ -6,21 +6,21 @@
 
 - .NET 10, ASP.NET Core Minimal API, .NET Worker Service.
 - Entity Framework Core và PostgreSQL.
-- Docker Compose chạy PostgreSQL và RabbitMQ cho phát triển cục bộ; Media Worker dùng FFmpeg/FFprobe. Web Client chưa được tích hợp.
+- Docker Compose chạy PostgreSQL và RabbitMQ cho phát triển cục bộ; Media Worker dùng FFmpeg/FFprobe. Web Client thuần HTML/CSS/JavaScript.
 
 ```text
 src/
   AsyncVideoProcessing.Shared/  Entity, DbContext, cấu hình EF Core
   MediaApi/                     ASP.NET Core API và migration
   MediaWorker/                  RabbitMQ consumer và xử lý FFmpeg/FFprobe
-web/Media.Web/                  Dành cho Web Client
+web/Media.Web/                  Giao diện tiếng Việt (HTML/CSS/JavaScript)
 tests/
   MediaDatabase.IntegrationTests/ Kiểm thử API/PostgreSQL/RabbitMQ/Worker
 docs/                           Tài liệu yêu cầu và kiến trúc
 storage/                        Dữ liệu cục bộ (không đưa nội dung vào Git)
 ```
 
-## Trạng thái sau tuần 6
+## Trạng thái sau tuần 7
 
 - Đã khảo sát cấu trúc, solution, project, cấu hình, entity, DbContext, migration và Git.
 - Đã chuẩn hóa README, `.gitignore`, cấu hình connection string và loại bỏ endpoint thời tiết mẫu.
@@ -29,14 +29,15 @@ storage/                        Dữ liệu cục bộ (không đưa nội dung 
 - Đã áp dụng hai migration và kiểm thử lưu/truy vấn Video–Job trên PostgreSQL 16 cục bộ.
 - Media API hỗ trợ upload, truy vấn Video/Job, lọc/phân trang và tạo Job với Outbox trong cùng transaction.
 - Upload mặc định giới hạn 500.000.000 byte; định dạng được nhận diện bằng chữ ký cơ bản, chưa dùng FFprobe.
-- Integration test API/Database/RabbitMQ/Worker: 30 test pass trên PostgreSQL và RabbitMQ thật; Worker xử lý video mẫu bằng FFmpeg/FFprobe.
+- Integration test API/Database/RabbitMQ/Worker: 34 test pass trên PostgreSQL và RabbitMQ thật; Worker xử lý video mẫu bằng FFmpeg/FFprobe.
 - Worker có Main/Retry/Dead Letter Queue bền vững; retry hữu hạn, publish confirm trước ACK, phân biệt lỗi vĩnh viễn/tạm thời và lưu lỗi Job.
 - Claim Job atomic có fencing, gia hạn lease; Worker phục hồi delivery chưa ACK sau shutdown, job hết lease và kết nối RabbitMQ bị đóng.
 - FFmpeg/FFprobe 9.1 đã chạy thực tế: tạo thumbnail JPEG, đọc duration/dimensions/frame rate/format/video+audio codec/file size, lưu metadata vào PostgreSQL.
 - Build đạt 0 warning/0 error và package audit không phát hiện lỗ hổng.
 - Tài khoản database và RabbitMQ chỉ nằm trong `.env` cục bộ (được Git ignore), không commit vào source.
 - `/health` chỉ xác nhận API đang phản hồi, không kiểm tra kết nối database.
-- Worker xử lý Thumbnail và Metadata; Transcode và Web Client chưa được triển khai.
+- Worker xử lý Thumbnail và Metadata; Transcode chưa được triển khai.
+- Web Client tiếng Việt dùng HTML/CSS/JavaScript thuần, dữ liệu thực từ Media API; upload, danh sách, dashboard, metadata, thumbnail và theo dõi Job đã chạy thử qua trình duyệt.
 
 ## Database tuần 2
 
@@ -92,6 +93,18 @@ dotnet run --project .\src\MediaWorker\MediaWorker.csproj
 ```
 
 `MediaWorker__StorageRootPath` phải trỏ đúng Storage mà API sử dụng. Có thể cấu hình timeout, lease, prefetch và giới hạn retry hạ tầng qua `MediaWorker__ProcessingTimeoutSeconds`, `MediaWorker__LeaseDurationSeconds`, `MediaWorker__PrefetchCount`, `MediaWorker__MaxInfrastructureRetries`. Chi tiết queue/ACK/retry xem [docs/RABBITMQ_FLOW.md](docs/RABBITMQ_FLOW.md), [hướng dẫn kiểm thử](docs/TESTING.md) và checklist.
+
+## Chạy Web Client
+
+Khởi động PostgreSQL/RabbitMQ, Media API và Media Worker theo các phần trên. Mở terminal tại thư mục gốc rồi chạy máy chủ tĩnh:
+
+```powershell
+py -m http.server 8080 --directory .\web\Media.Web
+```
+
+Mở `http://localhost:8080`. Giao diện mặc định gọi API tại `http://localhost:5137`; nếu API chạy ở địa chỉ khác, chọn **Cấu hình kết nối API** ở thanh bên. API cần cho phép origin Web Client trong `WebClient:AllowedOrigins` (mặc định `http://localhost:8080` và `http://127.0.0.1:8080`).
+
+Giao diện tải danh sách, số liệu tổng quan, trạng thái Job và kết quả trực tiếp từ Media API/PostgreSQL; không có dữ liệu mẫu. Chọn video trong thư viện để tạo tác vụ Thumbnail/Metadata. Trang theo dõi tự làm mới mỗi 3 giây và dừng khi Job hoàn thành, thất bại hoặc bị hủy. Thumbnail được đọc qua endpoint kết quả có kiểm tra Video/Result, Metadata hiển thị khi Worker đã ghi kết quả vào Database.
 
 ## Kiểm tra môi trường và build
 

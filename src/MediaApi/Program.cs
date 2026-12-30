@@ -20,6 +20,14 @@ var maxRequestBytes = checked(maxUploadBytes + 1024 * 1024);
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = maxRequestBytes);
 builder.Services.Configure<FormOptions>(options => options.MultipartBodyLengthLimit = maxRequestBytes);
 builder.Services.AddOpenApi();
+var allowedWebOrigins = builder.Configuration
+    .GetSection("WebClient:AllowedOrigins")
+    .Get<string[]>() ?? [];
+builder.Services.AddCors(options =>
+    options.AddDefaultPolicy(policy =>
+        policy.WithOrigins(allowedWebOrigins)
+            .AllowAnyHeader()
+            .AllowAnyMethod()));
 builder.Services.AddProblemDetails(options =>
     options.CustomizeProblemDetails = context =>
         context.ProblemDetails.Extensions["traceId"] = context.HttpContext.TraceIdentifier);
@@ -37,6 +45,7 @@ builder.Services.AddHostedService<OutboxPublisherBackgroundService>();
 var app = builder.Build();
 
 app.UseExceptionHandler();
+app.UseCors();
 
 if (app.Environment.IsDevelopment())
 {
@@ -48,6 +57,7 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok" }))
     .WithName("HealthCheck");
 app.MapVideoEndpoints();
 app.MapJobEndpoints();
+app.MapDashboardEndpoints();
 
 app.Run();
 

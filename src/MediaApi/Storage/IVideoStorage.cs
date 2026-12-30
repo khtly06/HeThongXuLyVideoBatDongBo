@@ -9,4 +9,6 @@ public interface IVideoStorage
         CancellationToken cancellationToken);
 
     Task DeleteAsync(string relativePath);
+
+    Stream? OpenRead(string relativePath);
 }
