@@ -6,7 +6,7 @@
 
 - .NET 10, ASP.NET Core Minimal API, .NET Worker Service.
 - Entity Framework Core và PostgreSQL.
-- Docker Compose chạy PostgreSQL và RabbitMQ cho phát triển cục bộ; Media Worker dùng FFmpeg/FFprobe. Web Client thuần HTML/CSS/JavaScript.
+- Docker Compose chạy PostgreSQL, RabbitMQ, Media API, Media Worker và Web Client; Worker image bao gồm FFmpeg/FFprobe.
 
 ```text
 src/
@@ -16,11 +16,12 @@ src/
 web/Media.Web/                  Giao diện tiếng Việt (HTML/CSS/JavaScript)
 tests/
   MediaDatabase.IntegrationTests/ Kiểm thử API/PostgreSQL/RabbitMQ/Worker
+  MediaSystem.UnitTests/         Kiểm thử logic thuần xUnit
 docs/                           Tài liệu yêu cầu và kiến trúc
 storage/                        Dữ liệu cục bộ (không đưa nội dung vào Git)
 ```
 
-## Trạng thái sau tuần 7
+## Trạng thái sau tuần 8
 
 - Đã khảo sát cấu trúc, solution, project, cấu hình, entity, DbContext, migration và Git.
 - Đã chuẩn hóa README, `.gitignore`, cấu hình connection string và loại bỏ endpoint thời tiết mẫu.
@@ -30,6 +31,7 @@ storage/                        Dữ liệu cục bộ (không đưa nội dung 
 - Media API hỗ trợ upload, truy vấn Video/Job, lọc/phân trang và tạo Job với Outbox trong cùng transaction.
 - Upload mặc định giới hạn 500.000.000 byte; định dạng được nhận diện bằng chữ ký cơ bản, chưa dùng FFprobe.
 - Integration test API/Database/RabbitMQ/Worker: 34 test pass trên PostgreSQL và RabbitMQ thật; Worker xử lý video mẫu bằng FFmpeg/FFprobe.
+- Unit tests xUnit: 22 test cho TaskType validation, retry delay, giới hạn số lần thử và xử lý message trùng; tuần 8 xác minh tổng cộng 56 test pass.
 - Worker có Main/Retry/Dead Letter Queue bền vững; retry hữu hạn, publish confirm trước ACK, phân biệt lỗi vĩnh viễn/tạm thời và lưu lỗi Job.
 - Claim Job atomic có fencing, gia hạn lease; Worker phục hồi delivery chưa ACK sau shutdown, job hết lease và kết nối RabbitMQ bị đóng.
 - FFmpeg/FFprobe 9.1 đã chạy thực tế: tạo thumbnail JPEG, đọc duration/dimensions/frame rate/format/video+audio codec/file size, lưu metadata vào PostgreSQL.
@@ -38,6 +40,7 @@ storage/                        Dữ liệu cục bộ (không đưa nội dung 
 - `/health` chỉ xác nhận API đang phản hồi, không kiểm tra kết nối database.
 - Worker xử lý Thumbnail và Metadata; Transcode chưa được triển khai.
 - Web Client tiếng Việt dùng HTML/CSS/JavaScript thuần, dữ liệu thực từ Media API; upload, danh sách, dashboard, metadata, thumbnail và theo dõi Job đã chạy thử qua trình duyệt.
+- Docker Compose đã build/chạy đủ PostgreSQL, RabbitMQ, Media API, Media Worker và Web Client; kiểm thử upload và hai loại job end-to-end qua Web Client hoàn tất.
 
 ## Database tuần 2
 
@@ -63,7 +66,25 @@ dotnet ef database update --project .\src\MediaApi\MediaApi.csproj --startup-pro
 dotnet test .\AsyncVideoProcessing.slnx -m:1
 ```
 
-## Chạy Media API và Worker
+## Chạy toàn hệ thống bằng Docker Compose
+
+Docker Desktop (Linux containers) và Docker Compose v2 được yêu cầu. Sao chép `.env.example` thành `.env`, thay các mật khẩu mẫu bằng mật khẩu local riêng, rồi kiểm tra cấu hình và khởi động:
+
+```powershell
+if (-not (Test-Path .\.env)) { Copy-Item .\.env.example .\.env }
+# Sửa POSTGRES_PASSWORD và RABBITMQ_PASSWORD trong .env trước khi chạy.
+docker compose config -q
+docker compose up -d --build
+docker compose ps
+docker compose logs --tail=100 media-api
+docker compose logs --tail=100 media-worker
+```
+
+Mở Web Client tại `http://localhost:8080`, API tại `http://localhost:5137` và RabbitMQ Management tại `http://localhost:15672` (dùng thông tin trong `.env`). Nếu các cổng host đang được ứng dụng khác sử dụng, đổi `MEDIA_API_PORT`, `WEB_CLIENT_PORT`, `POSTGRES_PORT`, `RABBITMQ_PORT` hoặc `RABBITMQ_MANAGEMENT_PORT` trong `.env`; các container vẫn kết nối nhau bằng tên service và cổng nội bộ.
+
+API áp dụng EF Core migrations trước khi báo healthy. PostgreSQL, RabbitMQ và Storage dùng named volume riêng; API và Worker chia sẻ cùng `media_storage`. `docker compose down` chỉ dừng/xóa container và network, giữ nguyên dữ liệu. **Không dùng `docker compose down -v` nếu chưa chủ động sao lưu và đồng ý xóa volume.**
+
+## Chạy Media API và Worker ngoài Docker
 
 Worker cần cùng PostgreSQL, RabbitMQ và thư mục Storage mà API sử dụng. Cài FFmpeg/FFprobe và bảo đảm `ffmpeg`/`ffprobe` nằm trong `PATH` (hoặc đặt `MediaWorker__FfmpegPath` và `MediaWorker__FfprobePath` thành đường dẫn executable). Toàn bộ integration test cũng cần các biến này. Trong mỗi terminal, nạp cấu hình:
 

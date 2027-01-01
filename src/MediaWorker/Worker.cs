@@ -429,7 +429,7 @@ public sealed class Worker(
             return MessageHandlingOutcome.DeadLetter("Referenced job does not exist.");
         }
 
-        if (job.Status is ProcessingJobStatus.Completed or ProcessingJobStatus.Cancelled)
+        if (ProcessingJobPolicy.ShouldAcknowledgeDuplicate(job.Status))
         {
             return MessageHandlingOutcome.Acknowledge;
         }
@@ -450,7 +450,7 @@ public sealed class Worker(
                 job.LeaseExpiresAt.Value - DateTimeOffset.UtcNow);
         }
 
-        if (job.AttemptCount >= job.MaxAttempts)
+        if (!ProcessingJobPolicy.CanRetry(job))
         {
             if (job.Status == ProcessingJobStatus.Processing)
             {
@@ -570,7 +570,7 @@ public sealed class Worker(
             return true;
         }
 
-        var retry = job.AttemptCount < job.MaxAttempts;
+        var retry = ProcessingJobPolicy.CanRetry(job);
         var now = DateTimeOffset.UtcNow;
         job.Status = retry ? ProcessingJobStatus.Retry : ProcessingJobStatus.Failed;
         job.Progress = 0;
@@ -697,10 +697,10 @@ public sealed class Worker(
     private TimeSpan GetRetryDelay(int attemptCount)
     {
         var settings = workerOptions.Value;
-        var baseDelay = Math.Clamp(settings.RetryBaseDelaySeconds, 1, 3_600);
-        var maxDelay = Math.Clamp(settings.RetryMaxDelaySeconds, baseDelay, 3_600);
-        var exponent = Math.Clamp(attemptCount - 1, 0, 20);
-        return TimeSpan.FromSeconds(Math.Min(baseDelay * Math.Pow(2, exponent), maxDelay));
+        return RetryDelayPolicy.GetDelay(
+            attemptCount,
+            settings.RetryBaseDelaySeconds,
+            settings.RetryMaxDelaySeconds);
     }
 
     private async Task RouteInfrastructureFailureAsync(

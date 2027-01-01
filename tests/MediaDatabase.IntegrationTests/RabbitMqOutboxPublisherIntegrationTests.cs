@@ -186,6 +186,11 @@ public sealed class RabbitMqOutboxPublisherIntegrationTests
                 enableOutboxPublisher: true,
                 configurationOverrides: new Dictionary<string, string?>
                 {
+                    ["RabbitMq:HostName"] = GetRequiredSetting("RabbitMq__HostName"),
+                    ["RabbitMq:Port"] = Environment.GetEnvironmentVariable("RabbitMq__Port") ?? "5672",
+                    ["RabbitMq:UserName"] = GetRequiredSetting("RabbitMq__UserName"),
+                    ["RabbitMq:Password"] = GetRequiredSetting("RabbitMq__Password"),
+                    ["RabbitMq:VirtualHost"] = Environment.GetEnvironmentVariable("RabbitMq__VirtualHost") ?? "/",
                     ["RabbitMq:Exchange"] = exchangeName,
                     ["RabbitMq:Queue"] = queueName,
                     ["RabbitMq:RoutingKey"] = routingKey

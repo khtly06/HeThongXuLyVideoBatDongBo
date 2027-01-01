@@ -1,0 +1,11 @@
+.git
+.vs
+.idea
+**/bin
+**/obj
+**/TestResults
+.env
+storage
+**/node_modules
+**/*.user
+**/*.suo

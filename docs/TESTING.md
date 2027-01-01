@@ -31,14 +31,52 @@ $env:RabbitMq__ManagementPort = 15673
 
 Không dừng tiến trình RabbitMQ khác để giải phóng cổng nếu tiến trình đó có thể phục vụ ứng dụng khác. Kiểm thử forced-disconnect cần RabbitMQ Management API bật và tài khoản có quyền quản trị; các test khác chỉ cần AMQP.
 
-## Chạy kiểm thử
+## Phân loại và chạy kiểm thử
+
+### Unit tests
+
+Unit tests không cần PostgreSQL, RabbitMQ, Docker hoặc video mẫu. Chúng kiểm tra parsing TaskType (phần validation dùng bởi API), retry delay, giới hạn số lần thử, và quyết định ACK cho message trùng:
+
+```powershell
+dotnet test .\tests\MediaSystem.UnitTests\MediaSystem.UnitTests.csproj
+```
+
+### Integration tests
+
+Các integration tests khởi tạo API/Worker trong tiến trình test và kết nối tới PostgreSQL/RabbitMQ thật; chúng bao gồm upload/API validation, Outbox, job state, idempotency, retry, Thumbnail và Metadata:
 
 ```powershell
 dotnet build .\AsyncVideoProcessing.slnx -m:1 --no-restore
-dotnet test .\AsyncVideoProcessing.slnx -m:1 --no-build --no-restore
+dotnet test .\tests\MediaDatabase.IntegrationTests\MediaDatabase.IntegrationTests.csproj -m:1
 ```
 
 Integration tests kết nối PostgreSQL/RabbitMQ thật; Worker tests cần FFmpeg/FFprobe trong `PATH` hoặc đặt hai biến `MediaWorker__FfmpegPath`, `MediaWorker__FfprobePath` thành đường dẫn executable. Mỗi Worker test khai báo exchange/queue riêng và dọn Job, Video, file test, queue sau khi chạy.
+
+Khi dùng chung database/broker với Compose, dừng API và Worker container trước để Outbox publisher/consumer đang chạy không lấy message của test; PostgreSQL và RabbitMQ tiếp tục chạy:
+
+```powershell
+docker compose stop media-api media-worker
+# Chạy build/test ở trên.
+docker compose up -d media-api media-worker
+```
+
+Không xóa volume trong quá trình này.
+
+### Kiểm thử thủ công toàn hệ thống bằng Docker
+
+Đây là kiểm thử deployment end-to-end riêng, không thay thế unit/integration tests:
+
+```powershell
+docker compose config -q
+docker compose up -d --build
+docker compose ps
+docker compose logs -f media-api
+docker compose logs -f media-worker
+```
+
+Xác nhận các service healthy, mở Web Client, upload một video mẫu, tạo cả Thumbnail và Metadata job, theo dõi đến trạng thái terminal và mở kết quả lưu. API migrations chạy trong quá trình khởi động container. Khi kiểm thử xong, `docker compose down` giữ dữ liệu trong named volumes; không dùng `-v` vì sẽ xóa database, broker và storage.
+
+Manual test yêu cầu người vận hành thực hiện các thao tác trên UI/API và xác nhận phản hồi thực tế; không được tính là unit hoặc integration test tự động. Lượt xác minh Tuần 8: 22 unit tests và 34 integration tests pass; Compose build/start đủ 5 service ở trạng thái healthy. Upload qua Web Client, hai loại Job hoàn tất, Metadata được hiển thị và Thumbnail được trả từ API.
 
 ## Tình huống phục hồi có kiểm thử
 

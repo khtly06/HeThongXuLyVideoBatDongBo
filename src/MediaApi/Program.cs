@@ -59,6 +59,12 @@ app.MapVideoEndpoints();
 app.MapJobEndpoints();
 app.MapDashboardEndpoints();
 
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    var dbContext = scope.ServiceProvider.GetRequiredService<MediaDbContext>();
+    await dbContext.Database.MigrateAsync();
+}
+
 app.Run();
 
 public partial class Program

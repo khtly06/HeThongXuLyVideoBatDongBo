@@ -34,8 +34,7 @@ public static class JobEndpoints
         ILogger<Program> logger,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.TaskType)
-            || !TryParseTaskType(request.TaskType, out var taskType))
+        if (!ProcessingTaskTypeParser.TryParse(request.TaskType, out var taskType))
         {
             return ApiErrors.Problem(
                 StatusCodes.Status400BadRequest,
@@ -127,6 +126,4 @@ public static class JobEndpoints
             : Results.Ok(ApiResponseMapping.ToResponse(job));
     }
 
-    private static bool TryParseTaskType(string value, out ProcessingTaskType taskType) =>
-        Enum.TryParse(value, ignoreCase: true, out taskType) && Enum.IsDefined(taskType);
 }

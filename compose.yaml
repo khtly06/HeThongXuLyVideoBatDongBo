@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-video_app}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env or environment}
@@ -15,9 +16,12 @@ services:
       timeout: 5s
       retries: 10
       start_period: 5s
+    networks:
+      - async-video
 
   rabbitmq:
     image: rabbitmq:4-management-alpine
+    restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-video_app}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env or environment}
@@ -32,7 +36,104 @@ services:
       timeout: 5s
       retries: 12
       start_period: 10s
+    networks:
+      - async-video
+
+  media-api:
+    build:
+      context: .
+      dockerfile: src/MediaApi/Dockerfile
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: 8080
+      ConnectionStrings__PostgreSql: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-async_video};Username=${POSTGRES_USER:-video_app};Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env or environment}"
+      VideoStorage__RootPath: /data/storage
+      VideoStorage__MaxUploadSizeBytes: ${MAX_UPLOAD_SIZE_BYTES:-500000000}
+      WebClient__AllowedOrigins__0: "http://localhost:${WEB_CLIENT_PORT:-8080}"
+      WebClient__AllowedOrigins__1: "http://127.0.0.1:${WEB_CLIENT_PORT:-8080}"
+      RabbitMq__OutboxPublisherEnabled: "true"
+      RabbitMq__HostName: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UserName: ${RABBITMQ_USER:-video_app}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env or environment}
+      RabbitMq__VirtualHost: /
+    ports:
+      - "127.0.0.1:${MEDIA_API_PORT:-5137}:8080"
+    volumes:
+      - media_storage:/data/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    networks:
+      - async-video
+
+  media-worker:
+    build:
+      context: .
+      dockerfile: src/MediaWorker/Dockerfile
+    restart: unless-stopped
+    environment:
+      DOTNET_ENVIRONMENT: Production
+      ConnectionStrings__PostgreSql: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-async_video};Username=${POSTGRES_USER:-video_app};Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env or environment}"
+      MediaWorker__StorageRootPath: /data/storage
+      MediaWorker__FfmpegPath: ffmpeg
+      MediaWorker__FfprobePath: ffprobe
+      RabbitMq__HostName: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UserName: ${RABBITMQ_USER:-video_app}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env or environment}
+      RabbitMq__VirtualHost: /
+    volumes:
+      - media_storage:/data/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      media-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks:
+      - async-video
+
+  web:
+    build:
+      context: ./web/Media.Web
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WEB_CLIENT_PORT:-8080}:80"
+    depends_on:
+      media-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost/"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    networks:
+      - async-video
+
+networks:
+  async-video:
+    driver: bridge
 
 volumes:
   postgres_data:
   rabbitmq_data:
+  media_storage:

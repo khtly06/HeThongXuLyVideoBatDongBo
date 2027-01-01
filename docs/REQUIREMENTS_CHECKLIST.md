@@ -1,6 +1,6 @@
 # Checklist khảo sát và yêu cầu
 
-Checklist phản ánh trạng thái đã kiểm tra đến tuần 7. “Chưa thực hiện” không có nghĩa chức năng đã được kiểm thử.
+Checklist phản ánh trạng thái đã kiểm tra đến tuần 8. “Chưa thực hiện” không có nghĩa chức năng đã được kiểm thử.
 
 ## Tuần 3 — Media API
 
@@ -117,12 +117,30 @@ Checklist phản ánh trạng thái đã kiểm tra đến tuần 7. “Chưa th
 | Worker transcode | Chưa thực hiện; API chưa hỗ trợ tạo tác vụ Transcode |
 | RabbitMQ | API Publisher và Worker consumer đã kiểm thử trên broker thật |
 | Web Client | Đã kiểm tra thực tế với Media API và Worker |
-| Docker Compose | Có PostgreSQL và RabbitMQ; API/Worker chưa container hóa |
-| Kiểm thử database/API/RabbitMQ/Worker | Đã có 34 test pass trên PostgreSQL, RabbitMQ và FFmpeg thật |
+| Docker Compose | Đã có PostgreSQL, RabbitMQ, Media API, Media Worker và Web Client; kiểm tra trạng thái thực tế ở Tuần 8 bên dưới |
+| Kiểm thử database/API/RabbitMQ/Worker | Integration tests chạy trên PostgreSQL, RabbitMQ và FFmpeg thật; có unit-test project riêng |
 | Tài liệu API, kiến trúc, checklist, database và chạy Web Client | Đã cập nhật |
+
+## Tuần 8 — Docker và kiểm thử toàn hệ thống
+
+| Hạng mục | Trạng thái | Ghi chú |
+|---|---|---|
+| Multi-stage Dockerfile cho Media API và Media Worker | Đã triển khai | Build context ở repository root để resolve Shared project reference; runtime chạy non-root. |
+| FFmpeg/FFprobe trong Worker image | Đã triển khai | Cài gói FFmpeg từ image Debian runtime; kiểm tra binary khi Worker khởi động. |
+| Docker Compose đầy đủ | Đã triển khai | PostgreSQL, RabbitMQ, API, Worker và Web Client trên network riêng; restart policy và healthcheck được cấu hình. |
+| PostgreSQL/RabbitMQ/Storage persistence | Đã triển khai | Named volumes giữ dữ liệu; không sử dụng lệnh xóa volume trong kiểm thử. |
+| Nội bộ Docker networking | Đã triển khai | API và Worker dùng `postgres`/`rabbitmq` theo service name; Storage dùng chung giữa API và Worker. |
+| API migration trong deployment | Đã triển khai | API migrate PostgreSQL trước khi nhận healthcheck thành công. |
+| `.env.example` và secret handling | Đã triển khai | `.env` thật được ignore; cấu hình mật khẩu yêu cầu khi validate Compose. |
+| Unit tests xUnit | Đã bổ sung | TaskType parsing, retry delay, maximum attempts và duplicate ACK policy. |
+| Integration tests xUnit | Đã có | PostgreSQL, RabbitMQ, upload/API, Worker, Thumbnail và Metadata. |
+| Docker Compose build và chạy container | Đã kiểm tra thực tế | `docker compose up -d --build`; postgres, rabbitmq, media-api, media-worker và web đều healthy. |
+| API migration trong container | Đã kiểm tra thực tế | API khởi động, kết nối PostgreSQL và healthcheck chỉ healthy sau khi migration thành công. |
+| FFmpeg/FFprobe và shared storage trong containers | Đã kiểm tra thực tế | Worker báo cả hai executable sẵn sàng; API/Worker cùng mount named volume `media_storage`. |
+| Manual test qua Web Client trong Compose | Đã kiểm tra thực tế | Upload video mẫu qua UI; Metadata và Thumbnail jobs Completed; kết quả đọc được từ API và hiển thị trong Web Client. |
+| Unit/integration xUnit | Đã kiểm tra thực tế | `dotnet test .\AsyncVideoProcessing.slnx -m:1`: 22 unit + 34 integration pass, 0 failed. |
 
 ## Việc cần làm tiếp
 
 1. Triển khai Transcode nếu nằm trong phạm vi đồ án.
-2. Bổ sung triển khai container API/Worker/Web và kiểm thử vận hành trên môi trường đích.
-3. Xây dựng quy trình quan sát, khôi phục và phát lại message từ DLQ trên môi trường triển khai.
+2. Xây dựng quy trình quan sát, khôi phục và phát lại message từ DLQ trên môi trường triển khai.
